@@ -2,8 +2,13 @@
 
 **Take full control of your home MikroTik Wi-Fi from your Android phone — 1-tap Approve/Reject for every new device, real-time speed & data usage per device, and 100% private direct-to-router control (no cloud, no servers, no subscriptions).**
 
-> **ملخص سريع بالعربي:** تطبيق أندرويد مجاني ومفتوح المصدر لإدارة راوتر **MikroTik** المنزلي بسهولة — أي جهاز جديد يدخل على الواي فاي يظهرلك في طلبات الدخول وتقدر تعملّه **قبول (Approve)** أو **رفض (Reject)** بضغطة واحدة، مع متابعة سرعة واستهلاك كل جهاز بالجيجا وتحديد السرعة، شغال محليًا جوه البيت ومن بره البيت بالـ VPN بدون أي سيرفرات خارجية.  
-> 👉 **[اقرأ دليل الاستخدام البسيط لغير التقنيين بالعربي (docs/GUIDE-AR.md)](docs/GUIDE-AR.md)**
+<div dir="rtl">
+
+**ملخص سريع بالعربي:** تطبيق أندرويد مجاني ومفتوح المصدر لإدارة راوتر **MikroTik** المنزلي بسهولة. أي جهاز جديد يدخل على الواي فاي بيظهرلك في طلبات الدخول، وتقدر تعملّه **قبول** أو **رفض** بضغطة واحدة، مع متابعة سرعة واستهلاك كل جهاز بالجيجا وتحديد السرعة. التطبيق شغال محليًا جوه البيت، وشغال كمان من بره البيت عن طريق الشبكة الخاصة الافتراضية VPN، من غير أي سيرفرات خارجية.
+
+👉 **[اقرأ دليل الاستخدام البسيط لغير التقنيين بالعربي](docs/GUIDE-AR.md)**
+
+</div>
 
 ---
 
@@ -45,7 +50,7 @@ Download the signed Android APK directly from the **[Latest Release (v1.1.0)](ht
 3. **Connect the App:** Open **Mikrotek Manager → Settings**, enter your password for user `mikrotek_app`, tap **Save**, and tap **Test Connection**.
 
 Need step-by-step instructions with zero networking jargon?
-- 🇪🇬 **دليل الاستخدام البسيط لغير التقنيين (عربي):** [`docs/GUIDE-AR.md`](docs/GUIDE-AR.md)
+- 🇪🇬 [**دليل الاستخدام البسيط لغير التقنيين، بالعربي**](docs/GUIDE-AR.md)
 - 🇬🇧 **Simple Non-Technical Guide (English):** [`docs/GUIDE-EN.md`](docs/GUIDE-EN.md)
 
 ---
