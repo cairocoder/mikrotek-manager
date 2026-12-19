@@ -1,0 +1,207 @@
+package com.cairocoder.mikrotekmanager.data
+
+import com.cairocoder.mikrotekmanager.model.ActiveRoute
+import com.cairocoder.mikrotekmanager.model.ConnectionMode
+import com.cairocoder.mikrotekmanager.model.NetworkDevice
+import com.cairocoder.mikrotekmanager.model.RouterInfo
+import com.cairocoder.mikrotekmanager.model.RouterProtocol
+import com.cairocoder.mikrotekmanager.model.RouterSettings
+import com.cairocoder.mikrotekmanager.model.RouterSnapshot
+import com.cairocoder.mikrotekmanager.network.DemoMikroTikClient
+import com.cairocoder.mikrotekmanager.network.MikroTikClient
+import com.cairocoder.mikrotekmanager.network.RouterOsNativeClient
+import com.cairocoder.mikrotekmanager.network.RouterOsRestClient
+
+class MikroTikRepository(
+    private val clientFactory: (RouterSettings, String, Long) -> MikroTikClient = ::defaultBuildClient
+) {
+
+    private val demoClient = DemoMikroTikClient()
+
+    private data class ResolvedClient(
+        val client: MikroTikClient,
+        val route: ActiveRoute,
+        val host: String
+    )
+
+    companion object {
+        fun defaultBuildClient(settings: RouterSettings, host: String, timeoutSec: Long): MikroTikClient {
+        return when (settings.protocol) {
+            RouterProtocol.REST_V7 -> RouterOsRestClient(
+                host = host,
+                port = settings.port,
+                username = settings.username,
+                password = settings.password,
+                useTls = settings.useTls,
+                timeoutSeconds = timeoutSec
+            )
+            RouterProtocol.NATIVE_API -> RouterOsNativeClient(
+                host = host,
+                port = settings.port,
+                username = settings.username,
+                password = settings.password,
+                useTls = settings.useTls,
+                timeoutMs = (timeoutSec * 1000L).toInt()
+            )
+        }
+    }
+
+        fun resolveCandidates(settings: RouterSettings): List<Pair<ActiveRoute, String>> {
+            return when (settings.connectionMode) {
+                ConnectionMode.LOCAL -> listOf(ActiveRoute.LOCAL to settings.localHost.trim())
+                ConnectionMode.WIREGUARD -> listOf(ActiveRoute.WIREGUARD to settings.wireguardHost.trim())
+                ConnectionMode.AUTO -> listOf(
+                    ActiveRoute.LOCAL to settings.localHost.trim(),
+                    ActiveRoute.WIREGUARD to settings.wireguardHost.trim()
+                )
+            }.filter { it.second.isNotBlank() }.distinctBy { it.second }
+        }
+    }
+
+    private suspend fun <T> runWithActiveClient(
+        settings: RouterSettings,
+        action: suspend (ResolvedClient) -> T
+    ): T {
+        if (settings.demoMode) {
+            return action(ResolvedClient(demoClient, ActiveRoute.DEMO, "Demo hEX RB750Gr3"))
+        }
+
+        if (settings.password.isBlank()) {
+            val user = settings.username.ifBlank { "mikrotek_app" }
+            throw IllegalStateException("من فضلك افتح الإعدادات وأدخل كلمة مرور المستخدم $user للاتصال بالراوتر")
+        }
+
+        val candidates = resolveCandidates(settings)
+        if (candidates.isEmpty()) {
+            throw IllegalStateException("من فضلك أدخل عنوان IP الراوتر في الإعدادات")
+        }
+
+        var lastError: Throwable? = null
+        for ((index, candidate) in candidates.withIndex()) {
+            val (route, host) = candidate
+            val timeoutSec = if (settings.connectionMode == ConnectionMode.AUTO && index == 0) 3L else 7L
+            val client = clientFactory(settings, host, timeoutSec)
+            try {
+                return action(ResolvedClient(client, route, host))
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+        throw lastError ?: IllegalStateException("تعذر الاتصال بالراوتر")
+    }
+
+    suspend fun testConnection(settings: RouterSettings): RouterInfo {
+        return runWithActiveClient(settings) { resolved ->
+            resolved.client.getRouterInfo().copy(
+                connectedHost = resolved.host,
+                activeRoute = resolved.route
+            )
+        }
+    }
+
+    suspend fun fetchSnapshot(settings: RouterSettings): RouterSnapshot {
+        return runWithActiveClient(settings) { resolved ->
+            val leases = resolved.client.getDhcpLeases()
+            val lists = resolved.client.getAddressLists()
+            val queues = resolved.client.getSimpleQueues()
+            val rules = resolved.client.getFirewallRules()
+            DeviceAggregator.buildSnapshot(
+                leases = leases,
+                addressLists = lists,
+                queues = queues,
+                firewallRules = rules,
+                activeRoute = resolved.route,
+                connectedHost = resolved.host
+            )
+        }
+    }
+
+    suspend fun approveDevice(settings: RouterSettings, device: NetworkDevice) {
+        runWithActiveClient(settings) { resolved ->
+            val client = resolved.client
+            if (!device.isStaticLease && !device.leaseId.isNullOrBlank()) {
+                runCatching { client.makeLeaseStatic(device.leaseId) }
+            }
+            if (!device.rejectedListId.isNullOrBlank()) {
+                runCatching { client.removeAddressListEntry(device.rejectedListId) }
+            }
+            val label = device.nickname.ifBlank { device.hostName.ifBlank { device.ip } }
+            val comment = if (device.macAddress.isNotBlank()) device.macAddress + " | " + label else label
+            if (device.approvedListId.isNullOrBlank()) {
+                client.addAddressListEntry(DeviceAggregator.LIST_APPROVED, device.ip, comment)
+            }
+            if (device.queueId.isNullOrBlank()) {
+                runCatching {
+                    client.addSimpleQueue(
+                        name = "dev-" + device.ip,
+                        target = device.ip + "/32",
+                        maxLimit = "0/0",
+                        comment = comment
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun rejectDevice(settings: RouterSettings, device: NetworkDevice) {
+        runWithActiveClient(settings) { resolved ->
+            val client = resolved.client
+            if (!device.approvedListId.isNullOrBlank()) {
+                runCatching { client.removeAddressListEntry(device.approvedListId) }
+            }
+            val label = device.nickname.ifBlank { device.hostName.ifBlank { device.ip } }
+            val comment = if (device.macAddress.isNotBlank()) device.macAddress + " | " + label else label
+            if (device.rejectedListId.isNullOrBlank()) {
+                client.addAddressListEntry(DeviceAggregator.LIST_REJECTED, device.ip, comment)
+            }
+        }
+    }
+
+    suspend fun renameDevice(settings: RouterSettings, device: NetworkDevice, newNickname: String) {
+        val clean = newNickname.trim()
+        runWithActiveClient(settings) { resolved ->
+            val client = resolved.client
+            if (!device.leaseId.isNullOrBlank()) {
+                if (!device.isStaticLease) {
+                    runCatching { client.makeLeaseStatic(device.leaseId) }
+                }
+                client.updateLeaseComment(device.leaseId, clean)
+            }
+            if (!device.queueId.isNullOrBlank()) {
+                val queueComment = if (device.macAddress.isNotBlank()) device.macAddress + " | " + clean else clean
+                runCatching { client.updateSimpleQueue(device.queueId, comment = queueComment) }
+            }
+        }
+    }
+
+    suspend fun setSpeedLimit(settings: RouterSettings, device: NetworkDevice, maxLimit: String) {
+        runWithActiveClient(settings) { resolved ->
+            val client = resolved.client
+            if (!device.queueId.isNullOrBlank()) {
+                client.updateSimpleQueue(device.queueId, maxLimit = maxLimit)
+            } else {
+                val label = device.nickname.ifBlank { device.hostName.ifBlank { device.ip } }
+                val comment = if (device.macAddress.isNotBlank()) device.macAddress + " | " + label else label
+                client.addSimpleQueue(
+                    name = "dev-" + device.ip,
+                    target = device.ip + "/32",
+                    maxLimit = maxLimit,
+                    comment = comment
+                )
+            }
+        }
+    }
+
+    suspend fun resetDeviceCounters(settings: RouterSettings, device: NetworkDevice) {
+        if (device.queueId.isNullOrBlank()) return
+        runWithActiveClient(settings) { resolved ->
+            resolved.client.resetSimpleQueueCounters(device.queueId)
+        }
+    }
+
+    suspend fun setDefaultBlockEnabled(settings: RouterSettings, ruleId: String, enabled: Boolean) {
+        runWithActiveClient(settings) { resolved ->
+            resolved.client.setFirewallRuleDisabled(ruleId, disabled = !enabled)
+        }
+    }
+}

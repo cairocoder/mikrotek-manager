@@ -1,0 +1,275 @@
+package com.cairocoder.mikrotekmanager.network
+
+import com.cairocoder.mikrotekmanager.model.AddressListEntry
+import com.cairocoder.mikrotekmanager.model.DhcpLease
+import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.RouterInfo
+import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
+import com.cairocoder.mikrotekmanager.util.Formatters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+
+class RouterOsNativeClient(
+    private val host: String,
+    private val port: Int,
+    private val username: String,
+    private val password: String,
+    private val useTls: Boolean,
+    private val timeoutMs: Int = 5000
+) : MikroTikClient {
+
+    private fun <T> withConnection(block: (BufferedInputStream, BufferedOutputStream) -> T): T {
+        val socket = openSocket()
+        socket.use { sock ->
+            sock.soTimeout = timeoutMs + 3000
+            val input = BufferedInputStream(sock.getInputStream())
+            val output = BufferedOutputStream(sock.getOutputStream())
+            login(input, output)
+            return block(input, output)
+        }
+    }
+
+    private fun openSocket(): Socket {
+        if (!useTls) {
+            val s = Socket()
+            s.connect(InetSocketAddress(host, port), timeoutMs)
+            return s
+        }
+        val trustAll = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        val sslContext = SSLContext.getInstance("TLS")
+        sslContext.init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
+        val sslSocket = sslContext.socketFactory.createSocket()
+        sslSocket.connect(InetSocketAddress(host, port), timeoutMs)
+        return sslSocket
+    }
+
+    private fun login(input: BufferedInputStream, output: BufferedOutputStream) {
+        RouterOsNativeProtocol.writeSentence(
+            output,
+            listOf("/login", "=name=$username", "=password=$password")
+        )
+        val reply = readCommandReplies(input)
+        val retChallenge = reply.firstOrNull()?.get("ret")
+        if (!retChallenge.isNullOrBlank()) {
+            val response = RouterOsNativeProtocol.computeLegacyChallengeResponse(password, retChallenge)
+            RouterOsNativeProtocol.writeSentence(
+                output,
+                listOf("/login", "=name=$username", "=response=$response")
+            )
+            readCommandReplies(input)
+        }
+    }
+
+    private fun execute(
+        input: BufferedInputStream,
+        output: BufferedOutputStream,
+        words: List<String>
+    ): List<Map<String, String>> {
+        RouterOsNativeProtocol.writeSentence(output, words)
+        return readCommandReplies(input)
+    }
+
+    private fun readCommandReplies(input: BufferedInputStream): List<Map<String, String>> {
+        val rows = mutableListOf<Map<String, String>>()
+        var trapMessage: String? = null
+        while (true) {
+            val sentence = RouterOsNativeProtocol.readSentence(input)
+            if (sentence.isEmpty()) continue
+            val tag = sentence.first()
+            val attrs = RouterOsNativeProtocol.parseAttributes(sentence)
+            when (tag) {
+                "!re" -> rows.add(attrs)
+                "!trap", "!fatal" -> {
+                    trapMessage = attrs["message"] ?: "RouterOS API error"
+                    if (tag == "!fatal") throw IOException(trapMessage)
+                }
+                "!done" -> {
+                    if (attrs.isNotEmpty() && rows.isEmpty()) {
+                        rows.add(attrs)
+                    }
+                    if (trapMessage != null) throw IOException("RouterOS API: $trapMessage")
+                    return rows
+                }
+            }
+        }
+    }
+
+    override suspend fun getRouterInfo(): RouterInfo = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            val res = execute(input, output, listOf("/system/resource/print")).firstOrNull().orEmpty()
+            val id = runCatching { execute(input, output, listOf("/system/identity/print")).firstOrNull() }.getOrNull().orEmpty()
+            RouterInfo(
+                identity = id["name"] ?: "MikroTik",
+                boardName = res["board-name"].orEmpty(),
+                version = res["version"].orEmpty(),
+                cpuLoad = res["cpu-load"]?.toIntOrNull() ?: 0,
+                uptime = res["uptime"].orEmpty(),
+                freeMemoryBytes = res["free-memory"]?.toLongOrNull() ?: 0L,
+                totalMemoryBytes = res["total-memory"]?.toLongOrNull() ?: 0L
+            )
+        }
+    }
+
+    override suspend fun getDhcpLeases(): List<DhcpLease> = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/ip/dhcp-server/lease/print")).mapNotNull { m ->
+                val addr = (m["address"] ?: m["active-address"]).orEmpty().trim()
+                if (addr.isEmpty()) return@mapNotNull null
+                DhcpLease(
+                    id = m[".id"].orEmpty(),
+                    address = addr,
+                    macAddress = (m["mac-address"] ?: m["active-mac-address"]).orEmpty().uppercase(),
+                    hostName = m["host-name"].orEmpty(),
+                    comment = m["comment"].orEmpty(),
+                    status = m["status"].orEmpty(),
+                    dynamic = m["dynamic"] != "false",
+                    lastSeen = m["last-seen"].orEmpty(),
+                    disabled = m["disabled"] == "true"
+                )
+            }
+        }
+    }
+
+    override suspend fun getAddressLists(): List<AddressListEntry> = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/ip/firewall/address-list/print")).mapNotNull { m ->
+                val addr = Formatters.normalizeIp(m["address"])
+                if (addr.isEmpty()) return@mapNotNull null
+                AddressListEntry(
+                    id = m[".id"].orEmpty(),
+                    list = m["list"].orEmpty(),
+                    address = addr,
+                    comment = m["comment"].orEmpty(),
+                    disabled = m["disabled"] == "true"
+                )
+            }
+        }
+    }
+
+    override suspend fun getSimpleQueues(): List<SimpleQueueEntry> = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/queue/simple/print")).mapNotNull { m ->
+                val target = Formatters.normalizeIp(m["target"])
+                if (target.isEmpty()) return@mapNotNull null
+                val (upBytes, downBytes) = Formatters.parseLongPair(m["bytes"])
+                val (upRate, downRate) = Formatters.parseLongPair(m["rate"])
+                SimpleQueueEntry(
+                    id = m[".id"].orEmpty(),
+                    name = m["name"].orEmpty(),
+                    target = target,
+                    uploadBytes = upBytes,
+                    downloadBytes = downBytes,
+                    uploadRateBps = upRate,
+                    downloadRateBps = downRate,
+                    maxLimit = m["max-limit"] ?: "0/0",
+                    comment = m["comment"].orEmpty(),
+                    disabled = m["disabled"] == "true"
+                )
+            }
+        }
+    }
+
+    override suspend fun getFirewallRules(): List<FirewallRule> = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/ip/firewall/filter/print")).map { m ->
+                FirewallRule(
+                    id = m[".id"].orEmpty(),
+                    chain = m["chain"].orEmpty(),
+                    action = m["action"].orEmpty(),
+                    comment = m["comment"].orEmpty(),
+                    disabled = m["disabled"] == "true"
+                )
+            }
+        }
+    }
+
+    override suspend fun makeLeaseStatic(leaseId: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/ip/dhcp-server/lease/make-static", "=.id=$leaseId"))
+        }
+        Unit
+    }
+
+    override suspend fun updateLeaseComment(leaseId: String, comment: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/ip/dhcp-server/lease/set", "=.id=$leaseId", "=comment=$comment"))
+        }
+        Unit
+    }
+
+    override suspend fun addAddressListEntry(list: String, address: String, comment: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(
+                input, output,
+                listOf("/ip/firewall/address-list/add", "=list=$list", "=address=$address", "=comment=$comment")
+            )
+        }
+        Unit
+    }
+
+    override suspend fun removeAddressListEntry(entryId: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/ip/firewall/address-list/remove", "=.id=$entryId"))
+        }
+        Unit
+    }
+
+    override suspend fun addSimpleQueue(name: String, target: String, maxLimit: String, comment: String) =
+        withContext(Dispatchers.IO) {
+            val normalizedTarget = if (target.contains("/")) target else "$target/32"
+            withConnection { input, output ->
+                execute(
+                    input, output,
+                    listOf(
+                        "/queue/simple/add",
+                        "=name=$name",
+                        "=target=$normalizedTarget",
+                        "=max-limit=$maxLimit",
+                        "=comment=$comment"
+                    )
+                )
+            }
+            Unit
+        }
+
+    override suspend fun updateSimpleQueue(queueId: String, maxLimit: String?, comment: String?) =
+        withContext(Dispatchers.IO) {
+            val cmd = mutableListOf("/queue/simple/set", "=.id=$queueId")
+            if (maxLimit != null) cmd.add("=max-limit=$maxLimit")
+            if (comment != null) cmd.add("=comment=$comment")
+            withConnection { input, output -> execute(input, output, cmd) }
+            Unit
+        }
+
+    override suspend fun resetSimpleQueueCounters(queueId: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/queue/simple/reset-counters", "=.id=$queueId"))
+        }
+        Unit
+    }
+
+    override suspend fun setFirewallRuleDisabled(ruleId: String, disabled: Boolean) = withContext(Dispatchers.IO) {
+        val flag = if (disabled) "yes" else "no"
+        withConnection { input, output ->
+            execute(
+                input, output,
+                listOf("/ip/firewall/filter/set", "=.id=$ruleId", "=disabled=$flag")
+            )
+        }
+        Unit
+    }
+}

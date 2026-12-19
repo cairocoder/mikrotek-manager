@@ -1,0 +1,141 @@
+package com.cairocoder.mikrotekmanager.network
+
+import com.cairocoder.mikrotekmanager.model.ActiveRoute
+import com.cairocoder.mikrotekmanager.model.AddressListEntry
+import com.cairocoder.mikrotekmanager.model.DhcpLease
+import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.RouterInfo
+import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
+import kotlin.random.Random
+
+class DemoMikroTikClient : MikroTikClient {
+
+    private var nextId = 100
+
+    private val leases = mutableListOf(
+        DhcpLease("*1", "192.168.88.10", "02:00:00:00:01:01", "Home-iPhone", "موبايل المنزل", "bound", false, "0s"),
+        DhcpLease("*2", "192.168.88.11", "02:00:00:00:01:02", "Work-Laptop", "لابتوب الشغل", "bound", false, "0s"),
+        DhcpLease("*3", "192.168.88.12", "02:00:00:00:01:03", "Family-iPhone", "موبايل العائلة", "bound", false, "12s"),
+        DhcpLease("*4", "192.168.88.13", "02:00:00:00:01:04", "Kids-iPad", "آيباد الأطفال", "bound", false, "3s"),
+        DhcpLease("*5", "192.168.88.14", "02:00:00:00:01:05", "Samsung-QLED-TV", "تلفزيون الريسبشن", "bound", false, "0s"),
+        DhcpLease("*6", "192.168.88.15", "02:00:00:00:01:06", "PS5-LivingRoom", "بلايستيشن 5", "waiting", false, "2h14m"),
+        DhcpLease("*7", "192.168.88.42", "02:00:00:00:01:07", "Redmi-Note-13", "", "bound", true, "18s"),
+        DhcpLease("*8", "192.168.88.43", "02:00:00:00:01:08", "Guest-Laptop", "", "bound", true, "45s"),
+        DhcpLease("*9", "192.168.88.60", "02:00:00:00:01:09", "Unknown-Android", "جهاز غير معروف", "bound", false, "5m")
+    )
+
+    private val addressLists = mutableListOf(
+        AddressListEntry("*A1", "approved_devices", "192.168.88.10", "02:00:00:00:01:01 | موبايل المنزل"),
+        AddressListEntry("*A2", "approved_devices", "192.168.88.11", "02:00:00:00:01:02 | لابتوب الشغل"),
+        AddressListEntry("*A3", "approved_devices", "192.168.88.12", "02:00:00:00:01:03 | موبايل العائلة"),
+        AddressListEntry("*A4", "approved_devices", "192.168.88.13", "02:00:00:00:01:04 | آيباد الأطفال"),
+        AddressListEntry("*A5", "approved_devices", "192.168.88.14", "02:00:00:00:01:05 | تلفزيون الريسبشن"),
+        AddressListEntry("*A6", "approved_devices", "192.168.88.15", "02:00:00:00:01:06 | بلايستيشن 5"),
+        AddressListEntry("*R1", "rejected_devices", "192.168.88.60", "02:00:00:00:01:09 | جهاز غير معروف")
+    )
+
+    private val queues = mutableListOf(
+        SimpleQueueEntry("*Q1", "dev-192.168.88.10", "192.168.88.10", 412_000_000L, 2_850_000_000L, 420_000L, 3_600_000L, "0/0", "موبايل المنزل"),
+        SimpleQueueEntry("*Q2", "dev-192.168.88.11", "192.168.88.11", 1_920_000_000L, 8_420_000_000L, 1_850_000L, 12_400_000L, "0/0", "لابتوب الشغل"),
+        SimpleQueueEntry("*Q3", "dev-192.168.88.12", "192.168.88.12", 290_000_000L, 1_740_000_000L, 120_000L, 1_250_000L, "0/0", "موبايل العائلة"),
+        SimpleQueueEntry("*Q4", "dev-192.168.88.13", "192.168.88.13", 145_000_000L, 4_120_000_000L, 210_000L, 4_800_000L, "10M/10M", "آيباد الأطفال"),
+        SimpleQueueEntry("*Q5", "dev-192.168.88.14", "192.168.88.14", 310_000_000L, 14_600_000_000L, 350_000L, 16_200_000L, "20M/20M", "تلفزيون الريسبشن"),
+        SimpleQueueEntry("*Q6", "dev-192.168.88.15", "192.168.88.15", 890_000_000L, 22_300_000_000L, 0L, 0L, "0/0", "بلايستيشن 5")
+    )
+
+    private val firewallRules = mutableListOf(
+        FirewallRule("*F1", "forward", "accept", "established,related", false),
+        FirewallRule("*F2", "forward", "drop", "MIKROTEK_REJECTED_DROP", false),
+        FirewallRule("*F3", "forward", "accept", "MIKROTEK_APPROVED_ACCEPT", false),
+        FirewallRule("*F4", "forward", "drop", "MIKROTEK_DEFAULT_BLOCK", false)
+    )
+
+    override suspend fun getRouterInfo(): RouterInfo {
+        return RouterInfo(
+            identity = "Said-Home-hEX",
+            boardName = "RB750Gr3 (Demo)",
+            version = "7.16.2 (stable)",
+            cpuLoad = Random.nextInt(4, 16),
+            uptime = "12d 06:41:22",
+            freeMemoryBytes = 198_000_000L,
+            totalMemoryBytes = 268_435_456L,
+            connectedHost = "192.168.88.1",
+            activeRoute = ActiveRoute.DEMO
+        )
+    }
+
+    override suspend fun getDhcpLeases(): List<DhcpLease> = leases.toList()
+
+    override suspend fun getAddressLists(): List<AddressListEntry> = addressLists.toList()
+
+    override suspend fun getSimpleQueues(): List<SimpleQueueEntry> {
+        for (i in queues.indices) {
+            val q = queues[i]
+            if (q.downloadRateBps > 0 || q.uploadRateBps > 0) {
+                val dlDelta = Random.nextLong(-400_000L, 600_000L)
+                val ulDelta = Random.nextLong(-80_000L, 120_000L)
+                val newDlRate = (q.downloadRateBps + dlDelta).coerceIn(50_000L, 25_000_000L)
+                val newUlRate = (q.uploadRateBps + ulDelta).coerceIn(10_000L, 5_000_000L)
+                queues[i] = q.copy(
+                    downloadRateBps = newDlRate,
+                    uploadRateBps = newUlRate,
+                    downloadBytes = q.downloadBytes + (newDlRate / 8L),
+                    uploadBytes = q.uploadBytes + (newUlRate / 8L)
+                )
+            }
+        }
+        return queues.toList()
+    }
+
+    override suspend fun getFirewallRules(): List<FirewallRule> = firewallRules.toList()
+
+    override suspend fun makeLeaseStatic(leaseId: String) {
+        val idx = leases.indexOfFirst { it.id == leaseId }
+        if (idx >= 0) leases[idx] = leases[idx].copy(dynamic = false)
+    }
+
+    override suspend fun updateLeaseComment(leaseId: String, comment: String) {
+        val idx = leases.indexOfFirst { it.id == leaseId }
+        if (idx >= 0) leases[idx] = leases[idx].copy(comment = comment)
+    }
+
+    override suspend fun addAddressListEntry(list: String, address: String, comment: String) {
+        val newId = "*" + (nextId++)
+        addressLists.add(AddressListEntry(newId, list, address, comment))
+    }
+
+    override suspend fun removeAddressListEntry(entryId: String) {
+        addressLists.removeAll { it.id == entryId }
+    }
+
+    override suspend fun addSimpleQueue(name: String, target: String, maxLimit: String, comment: String) {
+        val ip = target.substringBefore("/")
+        val newId = "*" + (nextId++)
+        queues.add(SimpleQueueEntry(newId, name, ip, 0L, 0L, 64_000L, 450_000L, maxLimit, comment))
+    }
+
+    override suspend fun updateSimpleQueue(queueId: String, maxLimit: String?, comment: String?) {
+        val idx = queues.indexOfFirst { it.id == queueId }
+        if (idx >= 0) {
+            val cur = queues[idx]
+            queues[idx] = cur.copy(
+                maxLimit = maxLimit ?: cur.maxLimit,
+                comment = comment ?: cur.comment
+            )
+        }
+    }
+
+    override suspend fun resetSimpleQueueCounters(queueId: String) {
+        val idx = queues.indexOfFirst { it.id == queueId }
+        if (idx >= 0) {
+            queues[idx] = queues[idx].copy(downloadBytes = 0L, uploadBytes = 0L)
+        }
+    }
+
+    override suspend fun setFirewallRuleDisabled(ruleId: String, disabled: Boolean) {
+        val idx = firewallRules.indexOfFirst { it.id == ruleId }
+        if (idx >= 0) {
+            firewallRules[idx] = firewallRules[idx].copy(disabled = disabled)
+        }
+    }
+}
