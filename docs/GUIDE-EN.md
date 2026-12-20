@@ -1,11 +1,11 @@
 # Mikrotek Manager — Simple Non-Technical Guide
 
-This guide walks you through setting up **Mikrotek Manager** on your home MikroTik router and Android phone in under 5 minutes — no networking background required.
+This guide walks you through setting up **Mikrotek Manager** on your home MikroTik router and Android phone in under 5 minutes — including **built-in OpenVPN** so you can manage your router from anywhere without installing a second VPN app.
 
 ---
 
 ## What You Need
-1. **An Android phone** running Android 8.0 or newer.
+1. **An Android phone** running Android 8.0 or newer (fully compatible with Android 14 & 15).
 2. **A MikroTik router** running **RouterOS 7.x** (tested live on **RouterOS 7.25.3** on **MikroTik hEX RB750Gr3**; compatible with any RouterOS 7.1+ model such as hEX, hAP ac2/ac3/ax2/ax3, RB4011, RB5009, L009, etc.).
    - *Note:* Routers on **RouterOS 6.45+** are also supported via **Native API (port 8728)** in the app's Settings, though RouterOS 7.x is recommended.
 
@@ -13,7 +13,7 @@ This guide walks you through setting up **Mikrotek Manager** on your home MikroT
 
 ## Step 1: Download & Install the App
 1. Open the **[Latest Release page](https://github.com/cairocoder/mikrotek-manager/releases/latest)**.
-2. Download **`MikrotekManager-v1.1.0.apk`** on your Android phone.
+2. Download **`MikrotekManager-v1.2.0.apk`** on your Android phone.
 3. Tap the downloaded file to install. If Android asks to allow installing from unknown sources, allow it and finish installation.
 
 ---
@@ -52,13 +52,25 @@ This guide walks you through setting up **Mikrotek Manager** on your home MikroT
 
 ---
 
-## Step 4 (Optional): Manage Your Router From Outside Home (4G / 5G)
+## Step 4: Manage Your Router From Anywhere (Built-In OpenVPN!)
 
-To manage your router when you are away from home, connect via a VPN to your MikroTik:
-- **WireGuard** works great on most networks.
-- **OpenVPN over TCP 443:** In countries where mobile carriers block WireGuard UDP via Deep Packet Inspection (DPI), running **OpenVPN on TCP port 443** looks like standard HTTPS traffic and works reliably on 4G/5G.
-- A ready-to-use commented OpenVPN TCP 443 block is included at the bottom of [`scripts/mikrotik-setup-v7.rsc`](../scripts/mikrotik-setup-v7.rsc). Uncomment it, set your VPN password, and forward TCP port `443` from your ISP modem to your MikroTik.
-- When **Connection Mode** is set to **Auto**, the app tries `192.168.88.1` at home and automatically falls back to `10.10.20.1` over VPN.
+Starting in **v1.2.0**, **Mikrotek Manager** embeds a full native **OpenVPN 3** client (`VpnService`) directly inside the app — you do **not** need to install OpenVPN Connect or any second app!
+
+Open **Settings → Built-in VPN (OpenVPN)** and pick whichever of the **3 setup modes** fits you best:
+
+1. **Auto-Setup (Recommended — 1 Tap on Home Wi-Fi):**
+   - Tap **Enable Remote Access (VPN) Automatically** while connected to your home Wi-Fi.
+   - The app automatically enables MikroTik Cloud DDNS, configures OpenVPN over **TCP port 443** (works reliably on 4G/5G even on DPI-restricted networks like Egypt), creates a dedicated random PPP credential, and saves the configuration locally inside the app — **zero `.ovpn` files needed**.
+   - If your MikroTik sits behind an ISP modem/router, the app displays a 1-line Port Forward hint (`TCP 443 -> <MikroTik WAN IP>`).
+2. **Manual Setup:**
+   - Enter just the essentials: Server Host / DDNS, Port (default `443`), Protocol (`TCP` / `UDP`), Username, Password, and an optional CA Certificate PEM.
+3. **Import `.ovpn` Profile:**
+   - Pick any existing `.ovpn` file from your phone and enter your VPN Username & Password.
+
+### Smart Auto-Detect
+- At home on Wi-Fi, the app connects directly over LAN (`192.168.88.1`).
+- Away from home on 4G/5G, Auto-Detect sees LAN is unreachable and automatically starts the built-in OpenVPN tunnel to reach your router over `10.10.20.1` (split-tunneled so regular mobile traffic stays at full speed).
+- You can also toggle VPN manually anytime from the top bar chip and inspect live logs via **VPN Log**.
 
 ---
 
@@ -70,10 +82,10 @@ Toggle **Default Block** off inside **Mikrotek Manager**. New devices will get i
 ### 2. How do I reset a device's data usage counter?
 Open the **Devices** tab → tap the device → tap **Reset Counters**.
 
-### 3. The app cannot connect to my router — what should I check?
-- Make sure your phone is connected to your MikroTik Wi-Fi (or your VPN is active if you are away).
-- Verify your router's LAN IP matches the **LAN Host** in Settings (default `192.168.88.1`).
-- Double-check the `mikrotek_app` password matches what you put in the setup script.
+### 3. Built-in VPN won't connect over 4G/5G — what should I check?
+- Tap **VPN Log** in the top bar to see the live OpenVPN diagnostic log.
+- Ensure TCP port `443` is forwarded on your ISP router to your MikroTik's WAN IP.
+- Confirm you granted Android's one-time VPN permission prompt.
 
 ### 4. Does the app send my data to any cloud server?
 No. All communication happens directly between your phone and your MikroTik router.

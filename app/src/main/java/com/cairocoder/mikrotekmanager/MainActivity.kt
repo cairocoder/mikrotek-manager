@@ -1,10 +1,16 @@
 package com.cairocoder.mikrotekmanager
 
+import android.app.Activity
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,10 +43,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
@@ -54,6 +62,8 @@ import com.cairocoder.mikrotekmanager.ui.MainViewModel
 import com.cairocoder.mikrotekmanager.ui.MikrotekTheme
 import com.cairocoder.mikrotekmanager.ui.PendingScreen
 import com.cairocoder.mikrotekmanager.ui.SettingsScreen
+import com.cairocoder.mikrotekmanager.ui.VpnLogDialog
+import com.cairocoder.mikrotekmanager.ui.VpnStatusBar
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,8 +83,51 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MikrotekApp(vm: MainViewModel = viewModel()) {
     val state by vm.uiState.collectAsState()
+    val context = LocalContext.current
     var currentTab by remember { mutableIntStateOf(0) }
+    var showVpnLogs by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Android VpnService.prepare() consent launcher
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        vm.onVpnPermissionResult(granted = result.resultCode == Activity.RESULT_OK)
+    }
+
+    // OpenDocument file picker for .ovpn import (Tab 3)
+    val ovpnPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val fileName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: "profile.ovpn"
+
+            val content = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull().orEmpty()
+
+            if (content.isNotBlank()) {
+                vm.importOvpnProfile(
+                    fileName = fileName,
+                    content = content,
+                    username = state.vpnConfig.username,
+                    password = state.vpnConfig.password
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(state.pendingVpnPermissionIntent) {
+        val intent = state.pendingVpnPermissionIntent
+        if (intent != null) {
+            vm.consumeVpnPermissionIntent()
+            vpnPermissionLauncher.launch(intent)
+        }
+    }
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
@@ -82,6 +135,16 @@ fun MikrotekApp(vm: MainViewModel = viewModel()) {
             snackbarHostState.showSnackbar(msg)
             vm.consumeSnackbar()
         }
+    }
+
+    if (showVpnLogs) {
+        VpnLogDialog(
+            vpnState = state.vpnState,
+            lastError = state.vpnLastError,
+            logs = state.vpnLogs,
+            onClear = { vm.clearVpnLogs() },
+            onDismiss = { showVpnLogs = false }
+        )
     }
 
     val pendingCount = state.pendingDevices.size
@@ -167,36 +230,57 @@ fun MikrotekApp(vm: MainViewModel = viewModel()) {
             }
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (currentTab) {
-                0 -> PendingScreen(
-                    state = state,
-                    onApprove = { vm.approveDevice(it) },
-                    onReject = { vm.rejectDevice(it) },
-                    onRefresh = { vm.refresh() }
-                )
-                1 -> DevicesScreen(
-                    state = state,
-                    onSearchChange = { vm.setSearchQuery(it) },
-                    onSortChange = { vm.setSortOption(it) },
-                    onDeviceClick = { vm.selectDevice(it.ip) },
-                    onRefresh = { vm.refresh() }
-                )
-                2 -> BlockedScreen(
-                    state = state,
-                    onUnblockAndApprove = { vm.approveDevice(it) },
-                    onRefresh = { vm.refresh() }
-                )
-                3 -> SettingsScreen(
-                    state = state,
-                    onSaveSettings = { vm.updateSettings(it) },
-                    onTestConnection = { vm.testConnection() },
-                    onToggleDefaultBlock = { vm.toggleDefaultBlock(it) }
-                )
+            VpnStatusBar(
+                vpnConfig = state.vpnConfig,
+                vpnState = state.vpnState,
+                assignedIp = state.vpnAssignedIp,
+                onToggleVpn = { vm.toggleVpn() },
+                onOpenLogs = { showVpnLogs = true },
+                onOpenVpnSettings = { currentTab = 3 }
+            )
+
+            Box(modifier = Modifier.weight(1f)) {
+                when (currentTab) {
+                    0 -> PendingScreen(
+                        state = state,
+                        onApprove = { vm.approveDevice(it) },
+                        onReject = { vm.rejectDevice(it) },
+                        onRefresh = { vm.refresh() }
+                    )
+                    1 -> DevicesScreen(
+                        state = state,
+                        onSearchChange = { vm.setSearchQuery(it) },
+                        onSortChange = { vm.setSortOption(it) },
+                        onDeviceClick = { vm.selectDevice(it.ip) },
+                        onRefresh = { vm.refresh() }
+                    )
+                    2 -> BlockedScreen(
+                        state = state,
+                        onUnblockAndApprove = { vm.approveDevice(it) },
+                        onRefresh = { vm.refresh() }
+                    )
+                    3 -> SettingsScreen(
+                        state = state,
+                        onSaveSettings = { vm.updateSettings(it) },
+                        onTestConnection = { vm.testConnection() },
+                        onToggleDefaultBlock = { vm.toggleDefaultBlock(it) },
+                        onRunAutoVpnSetup = { vm.runAutoVpnSetup() },
+                        onSaveManualVpn = { host, port, proto, user, pass, caPem ->
+                            vm.saveManualVpnConfig(host, port, proto, user, pass, caPem)
+                        },
+                        onPickOvpnFile = { ovpnPickerLauncher.launch(arrayOf("*/*")) },
+                        onUpdateVpnCredentials = { user, pass -> vm.updateVpnCredentials(user, pass) },
+                        onToggleVpnAutoConnect = { vm.setVpnAutoConnect(it) },
+                        onToggleVpn = { vm.toggleVpn() },
+                        onClearVpn = { vm.clearVpnConfig() },
+                        onOpenVpnLogs = { showVpnLogs = true }
+                    )
+                }
             }
         }
     }

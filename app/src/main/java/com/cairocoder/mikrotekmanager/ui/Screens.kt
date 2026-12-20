@@ -598,7 +598,15 @@ fun SettingsScreen(
     state: MainUiState,
     onSaveSettings: (RouterSettings) -> Unit,
     onTestConnection: () -> Unit,
-    onToggleDefaultBlock: (Boolean) -> Unit
+    onToggleDefaultBlock: (Boolean) -> Unit,
+    onRunAutoVpnSetup: () -> Unit,
+    onSaveManualVpn: (host: String, port: Int, proto: String, user: String, pass: String, caPem: String) -> Unit,
+    onPickOvpnFile: () -> Unit,
+    onUpdateVpnCredentials: (user: String, pass: String) -> Unit,
+    onToggleVpnAutoConnect: (Boolean) -> Unit,
+    onToggleVpn: () -> Unit,
+    onClearVpn: () -> Unit,
+    onOpenVpnLogs: () -> Unit
 ) {
     val s = state.settings
     var localHost by remember(s.localHost) { mutableStateOf(s.localHost) }
@@ -704,6 +712,19 @@ fun SettingsScreen(
                 )
             }
         }
+
+        // Built-in OpenVPN (3 modes: Auto-Setup / Manual / Import .ovpn)
+        VpnSettingsCard(
+            state = state,
+            onRunAutoSetup = onRunAutoVpnSetup,
+            onSaveManualVpn = onSaveManualVpn,
+            onPickOvpnFile = onPickOvpnFile,
+            onUpdateCredentials = onUpdateVpnCredentials,
+            onToggleAutoConnect = onToggleVpnAutoConnect,
+            onToggleVpn = onToggleVpn,
+            onClearVpn = onClearVpn,
+            onOpenLogs = onOpenVpnLogs
+        )
 
         // Router connection settings card
         Card(

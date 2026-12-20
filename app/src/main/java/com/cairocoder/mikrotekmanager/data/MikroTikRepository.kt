@@ -26,25 +26,25 @@ class MikroTikRepository(
 
     companion object {
         fun defaultBuildClient(settings: RouterSettings, host: String, timeoutSec: Long): MikroTikClient {
-        return when (settings.protocol) {
-            RouterProtocol.REST_V7 -> RouterOsRestClient(
-                host = host,
-                port = settings.port,
-                username = settings.username,
-                password = settings.password,
-                useTls = settings.useTls,
-                timeoutSeconds = timeoutSec
-            )
-            RouterProtocol.NATIVE_API -> RouterOsNativeClient(
-                host = host,
-                port = settings.port,
-                username = settings.username,
-                password = settings.password,
-                useTls = settings.useTls,
-                timeoutMs = (timeoutSec * 1000L).toInt()
-            )
+            return when (settings.protocol) {
+                RouterProtocol.REST_V7 -> RouterOsRestClient(
+                    host = host,
+                    port = settings.port,
+                    username = settings.username,
+                    password = settings.password,
+                    useTls = settings.useTls,
+                    timeoutSeconds = timeoutSec
+                )
+                RouterProtocol.NATIVE_API -> RouterOsNativeClient(
+                    host = host,
+                    port = settings.port,
+                    username = settings.username,
+                    password = settings.password,
+                    useTls = settings.useTls,
+                    timeoutMs = (timeoutSec * 1000L).toInt()
+                )
+            }
         }
-    }
 
         fun resolveCandidates(settings: RouterSettings): List<Pair<ActiveRoute, String>> {
             return when (settings.connectionMode) {
@@ -56,6 +56,20 @@ class MikroTikRepository(
                 )
             }.filter { it.second.isNotBlank() }.distinctBy { it.second }
         }
+    }
+
+    /**
+     * Fast 2-second LAN probe used by Auto-Detect to check whether the phone is on home Wi-Fi.
+     */
+    suspend fun probeLocalReachable(settings: RouterSettings): Boolean {
+        if (settings.demoMode) return true
+        val localHost = settings.localHost.trim()
+        if (localHost.isBlank() || settings.password.isBlank()) return false
+        return runCatching {
+            val client = clientFactory(settings, localHost, 2L)
+            client.getRouterInfo()
+            true
+        }.getOrDefault(false)
     }
 
     private suspend fun <T> runWithActiveClient(
@@ -79,7 +93,7 @@ class MikroTikRepository(
         var lastError: Throwable? = null
         for ((index, candidate) in candidates.withIndex()) {
             val (route, host) = candidate
-            val timeoutSec = if (settings.connectionMode == ConnectionMode.AUTO && index == 0) 3L else 7L
+            val timeoutSec = if (settings.connectionMode == ConnectionMode.AUTO && index == 0) 2L else 7L
             val client = clientFactory(settings, host, timeoutSec)
             try {
                 return action(ResolvedClient(client, route, host))

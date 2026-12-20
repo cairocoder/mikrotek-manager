@@ -5,6 +5,8 @@ import com.cairocoder.mikrotekmanager.model.ConnectionMode
 import com.cairocoder.mikrotekmanager.model.RefreshInterval
 import com.cairocoder.mikrotekmanager.model.RouterProtocol
 import com.cairocoder.mikrotekmanager.model.RouterSettings
+import com.cairocoder.mikrotekmanager.vpn.VpnConfig
+import com.cairocoder.mikrotekmanager.vpn.VpnSetupMode
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("mikrotek_manager_prefs", Context.MODE_PRIVATE)
@@ -57,7 +59,57 @@ class SettingsStore(context: Context) {
             .putString("connection_mode", settings.connectionMode.name)
             .putString("refresh_interval", settings.refreshInterval.name)
             .putBoolean("demo_mode", settings.demoMode)
-            .putInt("prefs_schema_version", 2)
+            .putInt("prefs_schema_version", 3)
+            .apply()
+    }
+
+    fun loadVpnConfig(): VpnConfig {
+        val modeName = prefs.getString("vpn_setup_mode", VpnSetupMode.AUTO_SETUP.name)
+        return VpnConfig(
+            setupMode = runCatching { VpnSetupMode.valueOf(modeName!!) }.getOrDefault(VpnSetupMode.AUTO_SETUP),
+            profileContent = prefs.getString("vpn_profile_content", "") ?: "",
+            profileName = prefs.getString("vpn_profile_name", "") ?: "",
+            serverHost = prefs.getString("vpn_server_host", "") ?: "",
+            serverPort = prefs.getInt("vpn_server_port", 443),
+            protocol = prefs.getString("vpn_protocol", "tcp") ?: "tcp",
+            username = prefs.getString("vpn_username", "") ?: "",
+            password = prefs.getString("vpn_password", "") ?: "",
+            caCertPem = prefs.getString("vpn_ca_pem", "") ?: "",
+            autoConnectOnRemote = prefs.getBoolean("vpn_auto_connect", true),
+            wanIpHint = prefs.getString("vpn_wan_ip_hint", "") ?: "",
+            configuredAtMillis = prefs.getLong("vpn_configured_at", 0L)
+        )
+    }
+
+    fun saveVpnConfig(config: VpnConfig) {
+        prefs.edit()
+            .putString("vpn_setup_mode", config.setupMode.name)
+            .putString("vpn_profile_content", config.profileContent)
+            .putString("vpn_profile_name", config.profileName)
+            .putString("vpn_server_host", config.serverHost.trim())
+            .putInt("vpn_server_port", config.serverPort)
+            .putString("vpn_protocol", config.protocol.trim().lowercase())
+            .putString("vpn_username", config.username.trim())
+            .putString("vpn_password", config.password)
+            .putString("vpn_ca_pem", config.caCertPem.trim())
+            .putBoolean("vpn_auto_connect", config.autoConnectOnRemote)
+            .putString("vpn_wan_ip_hint", config.wanIpHint.trim())
+            .putLong("vpn_configured_at", config.configuredAtMillis)
+            .apply()
+    }
+
+    fun clearVpnConfig() {
+        prefs.edit()
+            .remove("vpn_profile_content")
+            .remove("vpn_profile_name")
+            .remove("vpn_server_host")
+            .remove("vpn_server_port")
+            .remove("vpn_protocol")
+            .remove("vpn_username")
+            .remove("vpn_password")
+            .remove("vpn_ca_pem")
+            .remove("vpn_wan_ip_hint")
+            .remove("vpn_configured_at")
             .apply()
     }
 }

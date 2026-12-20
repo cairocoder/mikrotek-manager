@@ -6,15 +6,15 @@ enum class RouterProtocol(val labelAr: String, val defaultPort: Int, val default
 }
 
 enum class ConnectionMode(val labelAr: String) {
-    AUTO("تلقائي (LAN ثم VPN)"),
-    LOCAL("محلي (LAN)"),
+    AUTO("تلقائي (Wi-Fi ثم VPN)"),
+    LOCAL("محلي (Wi-Fi)"),
     WIREGUARD("عن بُعد (VPN)")
 }
 
 enum class ActiveRoute(val badgeAr: String) {
     DEMO("تجريبي"),
-    LOCAL("LAN محلي"),
-    WIREGUARD("VPN"),
+    LOCAL("متصل بالبيت (Wi-Fi)"),
+    WIREGUARD("متصل عن بُعد (VPN)"),
     DISCONNECTED("غير متصل")
 }
 
