@@ -80,6 +80,13 @@ data class MainUiState(
     val blockedDevices: List<NetworkDevice>
         get() = devices.filter { it.status == DeviceStatus.BLOCKED }
 
+    /**
+     * Badge route shown in the top bar. When the built-in VPN is connected, the LAN IP
+     * is reachable through the split tunnel, so the route is reported as VPN.
+     */
+    val displayRoute: ActiveRoute
+        get() = displayActiveRoute(activeRoute, vpnState == VpnConnectionState.CONNECTED)
+
     val selectedDevice: NetworkDevice?
         get() = selectedDeviceIp?.let { ip -> devices.firstOrNull { it.ip == ip } }
 
@@ -131,7 +138,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     delay(600L)
                     refresh(silent = false)
                 }
+                val wasConnected = previousState == VpnConnectionState.CONNECTED
                 previousState = newState
+                if (wasConnected && newState != VpnConnectionState.CONNECTED &&
+                    newState != VpnConnectionState.CONNECTING
+                ) {
+                    // VPN dropped: re-evaluate the route so the badge reflects home Wi-Fi again
+                    refresh(silent = true)
+                }
             }
         }
         viewModelScope.launch {
@@ -150,6 +164,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    private fun builtInVpnConnected(): Boolean =
+        VpnEngineManager.state.value == VpnConnectionState.CONNECTED
 
     fun refresh(silent: Boolean = false) {
         viewModelScope.launch {
@@ -186,7 +203,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             try {
-                val snapshot = repository.fetchSnapshot(settings)
+                val snapshot = repository.fetchSnapshot(settings, builtInVpnConnected())
                 _uiState.update {
                     it.copy(
                         devices = snapshot.devices,
@@ -244,7 +261,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingConnection = true, testConnectionError = null, routerInfo = null) }
             try {
-                val info = repository.testConnection(_uiState.value.settings)
+                val info = repository.testConnection(_uiState.value.settings, builtInVpnConnected())
                 _uiState.update {
                     it.copy(
                         isTestingConnection = false,
@@ -534,7 +551,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isActionRunning = true) }
             try {
                 block()
-                val snapshot = repository.fetchSnapshot(_uiState.value.settings)
+                val snapshot = repository.fetchSnapshot(_uiState.value.settings, builtInVpnConnected())
                 _uiState.update {
                     it.copy(
                         devices = snapshot.devices,
@@ -555,5 +572,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+}
+
+fun displayActiveRoute(route: ActiveRoute, builtInVpnConnected: Boolean): ActiveRoute {
+    return if (builtInVpnConnected && route != ActiveRoute.DEMO && route != ActiveRoute.DISCONNECTED) {
+        ActiveRoute.WIREGUARD
+    } else {
+        route
     }
 }

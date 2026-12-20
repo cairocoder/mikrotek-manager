@@ -4,7 +4,7 @@
 
 <div dir="rtl">
 
-**ملخص سريع بالعربي:** تطبيق أندرويد مجاني ومفتوح المصدر لإدارة راوتر **MikroTik** المنزلي بسهولة. أي جهاز جديد يدخل على الواي فاي بيظهرلك في طلبات الدخول، وتقدر تعملّه **قبول** أو **رفض** بضغطة واحدة، مع متابعة سرعة واستهلاك كل جهاز بالجيجا وتحديد السرعة. الجديد في إصدار **v1.2.0**: التطبيق بقى فيه **عميل OpenVPN مدمج بالكامل** بدون الحاجة لتنزيل أي تطبيق تاني، مع **تفعيل تلقائي بضغطة واحدة** من جوه التطبيق و**اكتشاف تلقائي** لشبكة البيت أو الـ 4G/5G!
+**ملخص سريع بالعربي:** تطبيق أندرويد مجاني ومفتوح المصدر لإدارة راوتر **MikroTik** المنزلي بسهولة. أي جهاز جديد يدخل على الواي فاي بيظهرلك في طلبات الدخول، وتقدر تعملّه **قبول** أو **رفض** بضغطة واحدة، مع متابعة سرعة واستهلاك كل جهاز بالجيجا وتحديد السرعة. الجديد في إصدار **v1.2.1**: التطبيق بقى فيه **عميل OpenVPN مدمج بالكامل** بدون الحاجة لتنزيل أي تطبيق تاني، مع **تفعيل تلقائي بضغطة واحدة** من جوه التطبيق و**اكتشاف تلقائي** لشبكة البيت أو الـ 4G/5G!
 
 👉 **[اقرأ دليل الاستخدام البسيط لغير التقنيين بالعربي](docs/GUIDE-AR.md)**
 
@@ -14,10 +14,10 @@
 
 ## Download APK
 
-[![Download Latest APK](https://img.shields.io/badge/Download-APK%20v1.2.0-2ea44f?style=for-the-badge&logo=android&logoColor=white)](https://github.com/cairocoder/mikrotek-manager/releases/latest)
+[![Download Latest APK](https://img.shields.io/badge/Download-APK%20v1.2.1-2ea44f?style=for-the-badge&logo=android&logoColor=white)](https://github.com/cairocoder/mikrotek-manager/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
-Download the signed Android APK directly from the **[Latest Release (v1.2.0)](https://github.com/cairocoder/mikrotek-manager/releases/latest)**.
+Download the signed Android APK directly from the **[Latest Release (v1.2.1)](https://github.com/cairocoder/mikrotek-manager/releases/latest)**.
 
 ---
 
@@ -56,7 +56,7 @@ Download the signed Android APK directly from the **[Latest Release (v1.2.0)](ht
 
 ## Remote Access (Egypt & DPI-Restricted Networks)
 
-In countries where mobile carriers block WireGuard UDP via Deep Packet Inspection (DPI), **Mikrotek Manager v1.2.0** uses **built-in OpenVPN over TCP port 443** directly inside the app — disguising VPN traffic as standard HTTPS so it works reliably on 4G/5G without installing any second VPN app.
+In countries where mobile carriers block WireGuard UDP via Deep Packet Inspection (DPI), **Mikrotek Manager v1.2.1** uses **built-in OpenVPN over TCP port 443** directly inside the app — disguising VPN traffic as standard HTTPS so it works reliably on 4G/5G without installing any second VPN app.
 
 ---
 

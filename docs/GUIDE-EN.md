@@ -13,7 +13,7 @@ This guide walks you through setting up **Mikrotek Manager** on your home MikroT
 
 ## Step 1: Download & Install the App
 1. Open the **[Latest Release page](https://github.com/cairocoder/mikrotek-manager/releases/latest)**.
-2. Download **`MikrotekManager-v1.2.0.apk`** on your Android phone.
+2. Download **`MikrotekManager-v1.2.1.apk`** on your Android phone.
 3. Tap the downloaded file to install. If Android asks to allow installing from unknown sources, allow it and finish installation.
 
 ---
@@ -54,7 +54,7 @@ This guide walks you through setting up **Mikrotek Manager** on your home MikroT
 
 ## Step 4: Manage Your Router From Anywhere (Built-In OpenVPN!)
 
-Starting in **v1.2.0**, **Mikrotek Manager** embeds a full native **OpenVPN 3** client (`VpnService`) directly inside the app — you do **not** need to install OpenVPN Connect or any second app!
+Starting in **v1.2.1**, **Mikrotek Manager** embeds a full native **OpenVPN 3** client (`VpnService`) directly inside the app — you do **not** need to install OpenVPN Connect or any second app!
 
 Open **Settings → Built-in VPN (OpenVPN)** and pick whichever of the **3 setup modes** fits you best:
 

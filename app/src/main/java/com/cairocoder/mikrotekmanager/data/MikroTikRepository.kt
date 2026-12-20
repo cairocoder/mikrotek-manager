@@ -46,14 +46,26 @@ class MikroTikRepository(
             }
         }
 
-        fun resolveCandidates(settings: RouterSettings): List<Pair<ActiveRoute, String>> {
+        fun resolveCandidates(
+            settings: RouterSettings,
+            preferVpn: Boolean = false
+        ): List<Pair<ActiveRoute, String>> {
             return when (settings.connectionMode) {
                 ConnectionMode.LOCAL -> listOf(ActiveRoute.LOCAL to settings.localHost.trim())
                 ConnectionMode.WIREGUARD -> listOf(ActiveRoute.WIREGUARD to settings.wireguardHost.trim())
-                ConnectionMode.AUTO -> listOf(
-                    ActiveRoute.LOCAL to settings.localHost.trim(),
-                    ActiveRoute.WIREGUARD to settings.wireguardHost.trim()
-                )
+                ConnectionMode.AUTO -> if (preferVpn) {
+                    // Built-in VPN is connected: LAN IP is reachable through the tunnel,
+                    // so try the VPN address first and report the route as VPN.
+                    listOf(
+                        ActiveRoute.WIREGUARD to settings.wireguardHost.trim(),
+                        ActiveRoute.LOCAL to settings.localHost.trim()
+                    )
+                } else {
+                    listOf(
+                        ActiveRoute.LOCAL to settings.localHost.trim(),
+                        ActiveRoute.WIREGUARD to settings.wireguardHost.trim()
+                    )
+                }
             }.filter { it.second.isNotBlank() }.distinctBy { it.second }
         }
     }
@@ -74,6 +86,7 @@ class MikroTikRepository(
 
     private suspend fun <T> runWithActiveClient(
         settings: RouterSettings,
+        preferVpn: Boolean = false,
         action: suspend (ResolvedClient) -> T
     ): T {
         if (settings.demoMode) {
@@ -85,7 +98,7 @@ class MikroTikRepository(
             throw IllegalStateException("من فضلك افتح الإعدادات وأدخل كلمة مرور المستخدم $user للاتصال بالراوتر")
         }
 
-        val candidates = resolveCandidates(settings)
+        val candidates = resolveCandidates(settings, preferVpn)
         if (candidates.isEmpty()) {
             throw IllegalStateException("من فضلك أدخل عنوان IP الراوتر في الإعدادات")
         }
@@ -104,8 +117,8 @@ class MikroTikRepository(
         throw lastError ?: IllegalStateException("تعذر الاتصال بالراوتر")
     }
 
-    suspend fun testConnection(settings: RouterSettings): RouterInfo {
-        return runWithActiveClient(settings) { resolved ->
+    suspend fun testConnection(settings: RouterSettings, preferVpn: Boolean = false): RouterInfo {
+        return runWithActiveClient(settings, preferVpn) { resolved ->
             resolved.client.getRouterInfo().copy(
                 connectedHost = resolved.host,
                 activeRoute = resolved.route
@@ -113,8 +126,8 @@ class MikroTikRepository(
         }
     }
 
-    suspend fun fetchSnapshot(settings: RouterSettings): RouterSnapshot {
-        return runWithActiveClient(settings) { resolved ->
+    suspend fun fetchSnapshot(settings: RouterSettings, preferVpn: Boolean = false): RouterSnapshot {
+        return runWithActiveClient(settings, preferVpn) { resolved ->
             val leases = resolved.client.getDhcpLeases()
             val lists = resolved.client.getAddressLists()
             val queues = resolved.client.getSimpleQueues()

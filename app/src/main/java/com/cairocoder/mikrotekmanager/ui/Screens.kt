@@ -35,6 +35,9 @@ import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -616,6 +619,7 @@ fun SettingsScreen(
     var password by remember(s.password) { mutableStateOf(s.password) }
     var showPassword by remember { mutableStateOf(false) }
     var showDefaultBlockDialog by remember { mutableStateOf<Boolean?>(null) }
+    var showAdvanced by remember { mutableStateOf(false) }
 
     showDefaultBlockDialog?.let { targetEnable ->
         ConfirmDefaultBlockDialog(
@@ -636,42 +640,6 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Demo mode toggle card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = if (s.demoMode) AmberWarn.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface
-            )
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "الوضع التجريبي (Demo Mode)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "جرّب كل الشاشات والقبول والرفض قبل ربط الراوتر الحقيقي",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = s.demoMode,
-                    onCheckedChange = { enabled ->
-                        onSaveSettings(s.copy(demoMode = enabled))
-                    }
-                )
-            }
-        }
-
         // Default Block master switch card
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -740,82 +708,19 @@ fun SettingsScreen(
                     Icon(Icons.Default.Router, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "إعدادات الاتصال بالـ MikroTik",
+                        "إعدادات الاتصال بالراوتر (الأساسية)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                Text("مسار الاتصال (LAN / VPN)", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ConnectionMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = s.connectionMode == mode,
-                            onClick = { onSaveSettings(s.copy(connectionMode = mode)) },
-                            label = { Text(mode.labelAr) }
-                        )
-                    }
-                }
-
-                Text("بروتوكول الاتصال", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RouterProtocol.entries.forEach { proto ->
-                        FilterChip(
-                            selected = s.protocol == proto,
-                            onClick = {
-                                val newPort = if (s.useTls) proto.defaultTlsPort else proto.defaultPort
-                                portText = newPort.toString()
-                                onSaveSettings(s.copy(protocol = proto, port = newPort))
-                            },
-                            label = { Text(proto.labelAr) }
-                        )
-                    }
-                }
-
                 OutlinedTextField(
                     value = localHost,
                     onValueChange = { localHost = it },
-                    label = { Text("IP الراوتر داخل البيت (LAN)") },
+                    label = { Text("عنوان الراوتر") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
-
-                OutlinedTextField(
-                    value = wgHost,
-                    onValueChange = { wgHost = it },
-                    label = { Text("IP الراوتر عبر OpenVPN") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = portText,
-                        onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("المنفذ (Port)") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text("HTTPS / TLS", style = MaterialTheme.typography.labelMedium)
-                        Switch(
-                            checked = s.useTls,
-                            onCheckedChange = { tls ->
-                                val newPort = if (tls) s.protocol.defaultTlsPort else s.protocol.defaultPort
-                                portText = newPort.toString()
-                                onSaveSettings(s.copy(useTls = tls, port = newPort))
-                            }
-                        )
-                    }
-                }
 
                 OutlinedTextField(
                     value = username,
@@ -938,29 +843,193 @@ fun SettingsScreen(
             }
         }
 
-        // Auto-refresh interval card
+        // Collapsible Advanced Settings (collapsed by default)
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAdvanced = !showAdvanced }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                "إعدادات متقدمة",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "البروتوكول، البورت، مسار الاتصال، معدل التحديث، والوضع التجريبي",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (showAdvanced) "إخفاء الإعدادات المتقدمة" else "عرض الإعدادات المتقدمة"
+                    )
+                }
+
+                if (showAdvanced) {
+                    HorizontalDivider()
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+            Text("مسار الاتصال (LAN / VPN)", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ConnectionMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = s.connectionMode == mode,
+                        onClick = { onSaveSettings(s.copy(connectionMode = mode)) },
+                        label = { Text(mode.labelAr) }
+                    )
+                }
+            }
+
+            Text("بروتوكول الاتصال", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RouterProtocol.entries.forEach { proto ->
+                    FilterChip(
+                        selected = s.protocol == proto,
+                        onClick = {
+                            val newPort = if (s.useTls) proto.defaultTlsPort else proto.defaultPort
+                            portText = newPort.toString()
+                            onSaveSettings(s.copy(protocol = proto, port = newPort))
+                        },
+                        label = { Text(proto.labelAr) }
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = wgHost,
+                onValueChange = { wgHost = it },
+                label = { Text("IP الراوتر عبر OpenVPN") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                OutlinedTextField(
+                    value = portText,
+                    onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("المنفذ (Port)") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("HTTPS / TLS", style = MaterialTheme.typography.labelMedium)
+                    Switch(
+                        checked = s.useTls,
+                        onCheckedChange = { tls ->
+                            val newPort = if (tls) s.protocol.defaultTlsPort else s.protocol.defaultPort
+                            portText = newPort.toString()
+                            onSaveSettings(s.copy(useTls = tls, port = newPort))
+                        }
+                    )
+                }
+            }
+
+                        Button(
+                            onClick = {
+                                val parsedPort = portText.toIntOrNull() ?: s.protocol.defaultPort
+                                onSaveSettings(
+                                    s.copy(
+                                        localHost = localHost.trim(),
+                                        wireguardHost = wgHost.trim(),
+                                        port = parsedPort,
+                                        username = username.trim(),
+                                        password = password
+                                    )
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("حفظ الإعدادات المتقدمة")
+                        }
+                    }
+
+                    HorizontalDivider()
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "معدل التحديث التلقائي",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RefreshInterval.entries.forEach { interval ->
+                    FilterChip(
+                        selected = s.refreshInterval == interval,
+                        onClick = { onSaveSettings(s.copy(refreshInterval = interval)) },
+                        label = { Text(interval.labelAr) }
+                    )
+                }
+            }
+        }
+    }
+
+                    HorizontalDivider()
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (s.demoMode) AmberWarn.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "معدل التحديث التلقائي",
+                    "الوضع التجريبي (Demo Mode)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RefreshInterval.entries.forEach { interval ->
-                        FilterChip(
-                            selected = s.refreshInterval == interval,
-                            onClick = { onSaveSettings(s.copy(refreshInterval = interval)) },
-                            label = { Text(interval.labelAr) }
-                        )
-                    }
+                Text(
+                    "جرّب كل الشاشات والقبول والرفض قبل ربط الراوتر الحقيقي",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = s.demoMode,
+                onCheckedChange = { enabled ->
+                    onSaveSettings(s.copy(demoMode = enabled))
+                }
+            )
+        }
+    }
                 }
             }
         }

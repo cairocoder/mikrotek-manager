@@ -172,7 +172,7 @@ fun MikrotekApp(vm: MainViewModel = viewModel()) {
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(Modifier.width(8.dp))
-                        ConnectionBadge(route = state.activeRoute)
+                        ConnectionBadge(route = state.displayRoute)
                     }
                 },
                 actions = {

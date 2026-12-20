@@ -66,6 +66,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import android.widget.Toast
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.material.icons.filled.ContentCopy
 import com.cairocoder.mikrotekmanager.vpn.OvpnProfileBuilder
 import com.cairocoder.mikrotekmanager.vpn.VpnConfig
 import com.cairocoder.mikrotekmanager.vpn.VpnConnectionState
@@ -168,6 +174,10 @@ fun VpnLogDialog(
     onClear: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var copied by remember(logs) { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -232,14 +242,40 @@ fun VpnLogDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("إغلاق")
-            }
-        },
-        dismissButton = {
-            if (logs.isNotEmpty()) {
-                TextButton(onClick = onClear) {
-                    Text("مسح السجل")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    enabled = logs.isNotEmpty(),
+                    onClick = {
+                        val logsText = buildString {
+                            append("Mikrotek Manager — VPN Log (")
+                            append(vpnState.labelAr)
+                            append(")\n")
+                            if (!lastError.isNullOrBlank()) {
+                                append("Error: ")
+                                append(lastError)
+                                append("\n")
+                            }
+                            append(logs.joinToString("\n"))
+                        }
+                        clipboard.setText(AnnotatedString(logsText))
+                        copied = true
+                        Toast.makeText(context, "تم نسخ السجل", Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (copied) "تم النسخ ✓" else "نسخ السجل", fontWeight = FontWeight.Bold)
+                }
+                if (logs.isNotEmpty()) {
+                    TextButton(onClick = {
+                        copied = false
+                        onClear()
+                    }) {
+                        Text("مسح السجل")
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("إغلاق")
                 }
             }
         }
@@ -284,6 +320,8 @@ fun VpnSettingsCard(
     var importUser by remember(cfg.username) { mutableStateOf(cfg.username) }
     var importPass by remember(cfg.password) { mutableStateOf(cfg.password) }
     var showImportPass by remember { mutableStateOf(false) }
+
+    var showSetupOptions by remember { mutableStateOf(false) }
 
     val parsedSummary = remember(cfg.profileContent) {
         if (cfg.profileContent.isNotBlank()) OvpnProfileBuilder.parseProfile(cfg.profileContent) else null
@@ -432,7 +470,32 @@ fun VpnSettingsCard(
 
             HorizontalDivider()
 
+            // Once VPN is configured, keep setup options collapsed to keep Settings short
+            if (cfg.isConfigured) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showSetupOptions = !showSetupOptions }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "تغيير إعدادات الـ VPN (خيارات إعداد أخرى)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Icon(
+                        if (showSetupOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null
+                    )
+                }
+            }
+
+            val showSetupSection = !cfg.isConfigured || showSetupOptions
+
             // 3 Clean Selectable Tabs: Auto-Setup / Manual / Import .ovpn
+            if (showSetupSection) {
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
@@ -681,6 +744,7 @@ fun VpnSettingsCard(
                         }
                     }
                 }
+            }
             }
         }
     }
