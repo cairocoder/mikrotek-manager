@@ -1,6 +1,7 @@
 package com.cairocoder.mikrotekmanager.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,17 +14,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.DevicesOther
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Laptop
+import androidx.compose.material.icons.filled.PauseCircle
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -32,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -39,7 +47,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -50,69 +57,109 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.cairocoder.mikrotekmanager.model.ActiveRoute
+import com.cairocoder.mikrotekmanager.model.DataQuotaPreset
+import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.util.Formatters
+import com.cairocoder.mikrotekmanager.util.LocalAppStrings
 
 @Composable
 fun LtrText(
     text: String,
     modifier: Modifier = Modifier,
-    color: Color = Color.Unspecified,
     style: TextStyle = MaterialTheme.typography.bodyMedium,
+    color: Color = Color.Unspecified,
     fontWeight: FontWeight? = null,
-    monospace: Boolean = false
+    monospace: Boolean = false,
+    maxLines: Int = 1
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Text(
             text = text,
             modifier = modifier,
-            color = color,
             style = if (monospace) style.copy(fontFamily = FontFamily.Monospace) else style,
-            fontWeight = fontWeight
+            color = color,
+            fontWeight = fontWeight,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
+fun deviceTypeIcon(type: DeviceType): ImageVector = when (type) {
+    DeviceType.PHONE -> Icons.Default.Smartphone
+    DeviceType.LAPTOP -> Icons.Default.Laptop
+    DeviceType.TV -> Icons.Default.Tv
+    DeviceType.GAMING -> Icons.Default.SportsEsports
+    DeviceType.IOT -> Icons.Default.Home
+    DeviceType.OTHER -> Icons.Default.DevicesOther
+}
+
 @Composable
-fun ConnectionBadge(route: ActiveRoute) {
-    val bgColor = when (route) {
-        ActiveRoute.LOCAL -> Emerald.copy(alpha = 0.18f)
-        ActiveRoute.WIREGUARD -> SkyBlue.copy(alpha = 0.18f)
-        ActiveRoute.DEMO -> AmberWarn.copy(alpha = 0.18f)
-        ActiveRoute.DISCONNECTED -> RoseRed.copy(alpha = 0.18f)
+fun ConnectionBadge(route: ActiveRoute, isLoading: Boolean) {
+    val strings = LocalAppStrings.current
+    val (bg, dot, fg) = when (route) {
+        ActiveRoute.LOCAL -> Triple(Emerald.copy(alpha = 0.16f), Emerald, Emerald)
+        ActiveRoute.WIREGUARD -> Triple(SkyBlue.copy(alpha = 0.18f), SkyBlue, SkyBlue)
+        ActiveRoute.DEMO -> Triple(AmberWarn.copy(alpha = 0.18f), AmberWarn, AmberWarn)
+        ActiveRoute.DISCONNECTED -> Triple(RoseRed.copy(alpha = 0.18f), RoseRed, RoseRed)
     }
-    val fgColor = when (route) {
-        ActiveRoute.LOCAL -> Emerald
-        ActiveRoute.WIREGUARD -> SkyBlue
-        ActiveRoute.DEMO -> AmberWarn
-        ActiveRoute.DISCONNECTED -> RoseRed
-    }
-    Surface(
-        color = bgColor,
-        shape = RoundedCornerShape(999.dp)
-    ) {
+
+    Surface(color = bg, shape = RoundedCornerShape(999.dp)) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(8.dp)
                     .clip(CircleShape)
-                    .background(fgColor)
+                    .background(dot)
             )
             Text(
-                text = route.badgeAr,
-                style = MaterialTheme.typography.labelSmall,
-                color = fgColor,
+                text = if (isLoading && route == ActiveRoute.DISCONNECTED) strings.vpnConnecting else route.badge(strings.language),
+                style = MaterialTheme.typography.labelMedium,
+                color = fg,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+fun SummaryStatCard(
+    title: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    Card(
+        modifier = modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall,
+                color = accent,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -120,107 +167,26 @@ fun ConnectionBadge(route: ActiveRoute) {
 }
 
 @Composable
-fun SummaryStatsCard(
-    totalDownloadBytes: Long,
-    totalUploadBytes: Long,
-    totalLiveDownloadBps: Long,
-    totalLiveUploadBps: Long,
-    onlineCount: Int,
-    approvedCount: Int
+fun EmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "إجمالي استهلاك الشبكة",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    fontWeight = FontWeight.Bold
-                )
-                Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = "$onlineCount متصل / $approvedCount مقبول",
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.Download,
-                            contentDescription = null,
-                            tint = Emerald,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            "التحميل (Download)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                        )
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    LtrText(
-                        text = Formatters.formatBytes(totalDownloadBytes),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    LtrText(
-                        text = "الآن: " + Formatters.formatRateBps(totalLiveDownloadBps),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Emerald
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.Upload,
-                            contentDescription = null,
-                            tint = SkyBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            "الرفع (Upload)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                        )
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    LtrText(
-                        text = Formatters.formatBytes(totalUploadBytes),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    LtrText(
-                        text = "الآن: " + Formatters.formatRateBps(totalLiveUploadBps),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SkyBlue
-                    )
-                }
-            }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -231,122 +197,215 @@ fun DeviceDetailSheet(
     device: NetworkDevice,
     onDismiss: () -> Unit,
     onRename: (String) -> Unit,
-    onSetSpeedLimit: (String) -> Unit,
-    onResetCounters: () -> Unit,
+    onChangeDeviceType: (DeviceType) -> Unit,
+    onSetDataQuota: (DataQuotaPreset) -> Unit,
+    onResetQuota: () -> Unit,
+    onPauseDevice: (String) -> Unit,
+    onResumeDevice: () -> Unit,
+    onSetBedtime: (String, String) -> Unit,
+    onRemoveBedtime: () -> Unit,
     onBlock: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var nickname by remember(device.ip) { mutableStateOf(device.nickname.ifBlank { device.hostName }) }
-    var customLimit by remember(device.ip) { mutableStateOf(if (device.hasSpeedLimit) device.maxLimit else "5M/10M") }
-
-    val presets = listOf(
-        "غير محدود" to "0/0",
-        "2M" to "2M/2M",
-        "5M" to "5M/5M",
-        "10M" to "10M/10M",
-        "20M" to "20M/20M",
-        "50M" to "50M/50M"
-    )
+    val strings = LocalAppStrings.current
+    var nameInput by remember(device.macAddress) { mutableStateOf(device.displayName) }
+    var bedtimeStart by remember(device.macAddress, device.bedtimeSchedule) {
+        mutableStateOf(device.bedtimeSchedule?.startTime ?: "22:00")
+    }
+    var bedtimeEnd by remember(device.macAddress, device.bedtimeSchedule) {
+        mutableStateOf(device.bedtimeSchedule?.endTime ?: "07:00")
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = device.displayName,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LtrText(
-                    text = device.ip,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    monospace = true
-                )
-                if (device.macAddress.isNotBlank()) {
-                    LtrText(
-                        text = device.macAddress,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        monospace = true
-                    )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(deviceTypeIcon(device.deviceType), contentDescription = null, tint = SkyBlue, modifier = Modifier.size(28.dp))
+                Column {
+                    Text(device.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LtrText(device.ip, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
+                        LtrText(device.macAddress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
+                    }
                 }
             }
 
-            HorizontalDivider()
-
-            // Rename section
-            Text(
-                text = "تسمية الجهاز",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp)
             ) {
-                OutlinedTextField(
-                    value = nickname,
-                    onValueChange = { nickname = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    placeholder = { Text("مثال: موبايل أحمد") }
-                )
-                Button(
-                    onClick = {
-                        onRename(nickname)
-                        onDismiss()
-                    },
-                    enabled = nickname.isNotBlank()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("حفظ")
+                    Column {
+                        Text(if (strings.isArabic) "السرعة الحالية" else "Live Speed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LtrText(
+                            "↓ ${Formatters.formatRateBps(device.downloadRateBps)}  ↑ ${Formatters.formatRateBps(device.uploadRateBps)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SkyBlue
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(strings.totalUsage, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LtrText(
+                            Formatters.formatBytes(device.totalBytes),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
-            HorizontalDivider()
-
-            // Speed limit section
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "تحديد السرعة (الحالي: " + Formatters.formatMaxLimit(device.maxLimit) + ")",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            // 1. Device Type Icon Picker
+            Text(strings.deviceTypeTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                presets.forEach { (label, value) ->
-                    val selected = device.maxLimit.equals(value, ignoreCase = true)
+                DeviceType.entries.forEach { type ->
                     FilterChip(
-                        selected = selected,
-                        onClick = {
-                            onSetSpeedLimit(value)
-                            onDismiss()
-                        },
-                        label = { Text(label) },
-                        leadingIcon = if (selected) {
-                            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        } else null
+                        selected = device.deviceType == type,
+                        onClick = { onChangeDeviceType(type) },
+                        leadingIcon = { Icon(deviceTypeIcon(type), contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(type.label(strings.language), style = MaterialTheme.typography.labelSmall) }
                     )
                 }
+            }
+
+            // 2. Rename Device
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text(strings.renameDevice) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = { onRename(nameInput) },
+                    enabled = nameInput.isNotBlank() && nameInput.trim() != device.displayName
+                ) {
+                    Text(strings.save)
+                }
+            }
+
+            HorizontalDivider()
+
+            // 3. Data Quota (100 MB, 500 MB, 1 GB, 2 GB, 3 GB, 10 GB, Unlimited)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.DataUsage, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(18.dp))
+                    Text(strings.dataQuotaTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                }
+                if (device.quotaBytes > 0L) {
+                    TextButton(onClick = onResetQuota) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.resetQuota, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            if (device.quotaBytes > 0L) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        LtrText(
+                            "${Formatters.formatBytes(device.totalBytes)} / ${Formatters.formatBytes(device.quotaBytes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (device.isQuotaExceeded) RoseRed else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "${(device.quotaProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (device.isQuotaExceeded) RoseRed else Emerald
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { device.quotaProgress },
+                        color = if (device.isQuotaExceeded) RoseRed else SkyBlue,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape)
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                DataQuotaPreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = device.quotaBytes == preset.bytes,
+                        onClick = { onSetDataQuota(preset) },
+                        label = { Text(preset.label(strings.language), style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            // 4. Kids / Parental Control: Pause Internet
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.PauseCircle, contentDescription = null, tint = AmberWarn, modifier = Modifier.size(18.dp))
+                Text(strings.pauseInternetTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onPauseDevice("1h") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(strings.pause1h)
+                }
+                OutlinedButton(
+                    onClick = { onPauseDevice("2h") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(strings.pause2h)
+                }
+                if (device.isPaused) {
+                    Button(
+                        onClick = onResumeDevice,
+                        colors = ButtonDefaults.buttonColors(containerColor = Emerald, contentColor = Color.White),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(strings.resumeInternet)
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // 5. Daily Bedtime Schedule
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.Bedtime, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(18.dp))
+                Text(strings.bedtimeTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -354,94 +413,54 @@ fun DeviceDetailSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
-                    value = customLimit,
-                    onValueChange = { customLimit = it },
-                    modifier = Modifier.weight(1f),
+                    value = bedtimeStart,
+                    onValueChange = { bedtimeStart = it },
+                    label = { Text(strings.bedtimeStart) },
+                    placeholder = { LtrText("22:00") },
                     singleLine = true,
-                    label = { Text("حد مخصص (رفع/تحميل مثل 3M/8M)") }
+                    modifier = Modifier.weight(1f)
                 )
-                OutlinedButton(
-                    onClick = {
-                        onSetSpeedLimit(customLimit.trim())
-                        onDismiss()
-                    },
-                    enabled = customLimit.contains("/")
+                OutlinedTextField(
+                    value = bedtimeEnd,
+                    onValueChange = { bedtimeEnd = it },
+                    label = { Text(strings.bedtimeEnd) },
+                    placeholder = { LtrText("07:00") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { onSetBedtime(bedtimeStart.trim(), bedtimeEnd.trim()) },
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Text("تطبيق")
+                    Text(strings.bedtimeEnable)
+                }
+                if (device.bedtimeSchedule != null) {
+                    OutlinedButton(
+                        onClick = onRemoveBedtime,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseRed),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.bedtimeDisable)
+                    }
                 }
             }
 
             HorizontalDivider()
 
-            // Actions: Reset Counters + Block
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            OutlinedButton(
+                onClick = onBlock,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseRed),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                OutlinedButton(
-                    onClick = {
-                        onResetCounters()
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = device.queueId != null
-                ) {
-                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("تصفير العداد")
-                }
-
-                Button(
-                    onClick = {
-                        onBlock()
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = RoseRed, contentColor = Color.White)
-                ) {
-                    Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("حظر الجهاز")
-                }
+                Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(strings.blockDevice)
             }
         }
     }
-}
-
-@Composable
-fun ConfirmDefaultBlockDialog(
-    enabling: Boolean,
-    approvedCount: Int,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                if (enabling) "تفعيل القفل الافتراضي للأجهزة الجديدة؟"
-                else "إيقاف القفل الافتراضي؟"
-            )
-        },
-        text = {
-            Text(
-                if (enabling) {
-                    "عند التفعيل، أي جهاز جديد يتصل بالواي فاي لن يحصل على إنترنت حتى تضغط (قبول) من التطبيق.\n\n" +
-                        "عدد الأجهزة المقبولة حاليًا: $approvedCount جهاز. تأكد أن موبايلك ضمن الأجهزة المقبولة حتى لا تفقد الإنترنت."
-                } else {
-                    "عند الإيقاف، سيتمكن أي جهاز متصل بالواي فاي من الدخول للإنترنت بدون موافقة يدوية (ما عدا الأجهزة المحظورة في قائمة المرفوضة)."
-                }
-            )
-        },
-        confirmButton = {
-            Button(onClick = onConfirm) {
-                Text(if (enabling) "تفعيل القفل" else "إيقاف مؤقت")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("إلغاء")
-            }
-        }
-    )
 }

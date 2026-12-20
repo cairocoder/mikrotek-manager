@@ -3,18 +3,21 @@ package com.cairocoder.mikrotekmanager.data
 import com.cairocoder.mikrotekmanager.model.ActiveRoute
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DeviceStatus
+import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RouterSnapshot
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
 import com.cairocoder.mikrotekmanager.util.Formatters
+import com.cairocoder.mikrotekmanager.util.QuotaAndScheduleHelper
 
 object DeviceAggregator {
 
     const val LIST_APPROVED = "approved_devices"
     const val LIST_REJECTED = "rejected_devices"
     const val DEFAULT_BLOCK_COMMENT = "MIKROTEK_DEFAULT_BLOCK"
+    const val PAUSE_COMMENT_TAG = "MIKROTEK_PAUSE"
 
     fun buildSnapshot(
         leases: List<DhcpLease>,
@@ -22,7 +25,8 @@ object DeviceAggregator {
         queues: List<SimpleQueueEntry>,
         firewallRules: List<FirewallRule>,
         activeRoute: ActiveRoute,
-        connectedHost: String
+        connectedHost: String,
+        deviceTypesByMac: Map<String, DeviceType> = emptyMap()
     ): RouterSnapshot {
         val approvedByIp = addressLists
             .filter { it.list == LIST_APPROVED && !it.disabled }
@@ -51,23 +55,31 @@ object DeviceAggregator {
             val rejected = rejectedByIp[ip]
             val queue = queueByIp[ip]
 
+            val isPaused = rejected != null && (rejected.timeout.isNotBlank() || rejected.comment.contains(PAUSE_COMMENT_TAG, ignoreCase = true))
+
             val status = when {
-                rejected != null -> DeviceStatus.BLOCKED
+                rejected != null && !isPaused -> DeviceStatus.BLOCKED
                 approved != null -> DeviceStatus.APPROVED
+                rejected != null -> DeviceStatus.BLOCKED
                 else -> DeviceStatus.PENDING
             }
 
             val nickname = Formatters.extractNickname(lease?.comment)
-                .ifBlank { Formatters.extractNickname(queue?.comment) }
+                .ifBlank { Formatters.extractNickname(queue?.comment?.substringBefore("quotaBytes=")) }
                 .ifBlank { Formatters.extractNickname(approved?.comment) }
                 .ifBlank { Formatters.extractNickname(rejected?.comment) }
 
             val isOnline = lease?.status.equals("bound", ignoreCase = true) ||
                 (queue != null && (queue.downloadRateBps > 0L || queue.uploadRateBps > 0L))
 
+            val mac = lease?.macAddress.orEmpty().uppercase()
+            val quotaBytes = QuotaAndScheduleHelper.parseQuotaBytesFromComment(queue?.comment)
+            val bedtime = QuotaAndScheduleHelper.parseBedtimeScheduleFromRules(mac, firewallRules)
+            val deviceType = deviceTypesByMac[mac] ?: DeviceType.guessFromName(lease?.hostName.orEmpty(), nickname)
+
             NetworkDevice(
                 ip = ip,
-                macAddress = lease?.macAddress.orEmpty(),
+                macAddress = mac,
                 hostName = lease?.hostName.orEmpty(),
                 nickname = nickname,
                 status = status,
@@ -82,7 +94,12 @@ object DeviceAggregator {
                 uploadBytes = queue?.uploadBytes ?: 0L,
                 downloadRateBps = queue?.downloadRateBps ?: 0L,
                 uploadRateBps = queue?.uploadRateBps ?: 0L,
-                maxLimit = queue?.maxLimit ?: "0/0"
+                maxLimit = queue?.maxLimit ?: "0/0",
+                quotaBytes = quotaBytes,
+                isPaused = isPaused,
+                pauseTimeout = if (isPaused) rejected?.timeout.orEmpty() else "",
+                bedtimeSchedule = bedtime,
+                deviceType = deviceType
             )
         }
 

@@ -5,18 +5,30 @@ import android.content.Intent
 import android.net.VpnService
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.cairocoder.mikrotekmanager.BuildConfig
 import com.cairocoder.mikrotekmanager.data.MikroTikRepository
 import com.cairocoder.mikrotekmanager.data.SettingsStore
+import com.cairocoder.mikrotekmanager.diagnostics.ConnectionErrorMapper
+import com.cairocoder.mikrotekmanager.diagnostics.ConnectionStep
+import com.cairocoder.mikrotekmanager.diagnostics.FriendlyConnectionError
 import com.cairocoder.mikrotekmanager.model.ActiveRoute
 import com.cairocoder.mikrotekmanager.model.ConnectionMode
 import com.cairocoder.mikrotekmanager.model.DeviceSortOption
 import com.cairocoder.mikrotekmanager.model.DeviceStatus
+import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.RouterSettings
+import com.cairocoder.mikrotekmanager.notifications.NewDeviceMonitorWorker
+import com.cairocoder.mikrotekmanager.notifications.NewDeviceNotifier
+import com.cairocoder.mikrotekmanager.util.AppLanguage
+import com.cairocoder.mikrotekmanager.util.OtaReleaseInfo
+import com.cairocoder.mikrotekmanager.util.OtaUpdateManager
+import com.cairocoder.mikrotekmanager.util.QrCodeManager
 import com.cairocoder.mikrotekmanager.vpn.MikroTikVpnProvisioner
 import com.cairocoder.mikrotekmanager.vpn.OvpnProfileBuilder
 import com.cairocoder.mikrotekmanager.vpn.VpnConfig
+import com.cairocoder.mikrotekmanager.vpn.VpnConnectionSession
 import com.cairocoder.mikrotekmanager.vpn.VpnConnectionState
 import com.cairocoder.mikrotekmanager.vpn.VpnEngineManager
 import com.cairocoder.mikrotekmanager.vpn.VpnSetupMode
@@ -30,15 +42,26 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class MainUiState(
+    val language: AppLanguage = AppLanguage.AR,
+    val showSetupWizard: Boolean = false,
+    val newDeviceNotificationsEnabled: Boolean = true,
     val settings: RouterSettings = RouterSettings(),
     val vpnConfig: VpnConfig = VpnConfig(),
     val vpnState: VpnConnectionState = VpnConnectionState.DISCONNECTED,
     val vpnAssignedIp: String? = null,
     val vpnLogs: List<String> = emptyList(),
+    val vpnSessions: List<VpnConnectionSession> = emptyList(),
+    val vpnSteps: List<ConnectionStep> = ConnectionErrorMapper.defaultVpnSteps(),
+    val vpnFriendlyError: FriendlyConnectionError? = null,
     val vpnLastError: String? = null,
     val isProvisioningVpn: Boolean = false,
     val vpnProvisionProgress: String? = null,
     val pendingVpnPermissionIntent: Intent? = null,
+    val apiTestSteps: List<ConnectionStep> = emptyList(),
+    val apiFriendlyError: FriendlyConnectionError? = null,
+    val availableUpdate: OtaReleaseInfo? = null,
+    val isCheckingUpdate: Boolean = false,
+    val otaDownloadProgress: Float? = null,
     val devices: List<NetworkDevice> = emptyList(),
     val activeRoute: ActiveRoute = ActiveRoute.DISCONNECTED,
     val connectedHost: String = "",
@@ -55,6 +78,9 @@ data class MainUiState(
     val searchQuery: String = "",
     val selectedDeviceIp: String? = null
 ) {
+    val displayRoute: ActiveRoute
+        get() = displayActiveRoute(activeRoute, vpnState == VpnConnectionState.CONNECTED)
+
     val pendingDevices: List<NetworkDevice>
         get() = devices.filter { it.status == DeviceStatus.PENDING }
 
@@ -79,13 +105,6 @@ data class MainUiState(
 
     val blockedDevices: List<NetworkDevice>
         get() = devices.filter { it.status == DeviceStatus.BLOCKED }
-
-    /**
-     * Badge route shown in the top bar. When the built-in VPN is connected, the LAN IP
-     * is reachable through the split tunnel, so the route is reported as VPN.
-     */
-    val displayRoute: ActiveRoute
-        get() = displayActiveRoute(activeRoute, vpnState == VpnConnectionState.CONNECTED)
 
     val selectedDevice: NetworkDevice?
         get() = selectedDeviceIp?.let { ip -> devices.firstOrNull { it.ip == ip } }
@@ -113,6 +132,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(
         MainUiState(
+            language = settingsStore.loadLanguage(),
+            showSetupWizard = !settingsStore.hasCompletedSetupWizard(),
+            newDeviceNotificationsEnabled = settingsStore.loadNewDeviceNotificationsEnabled(),
             settings = settingsStore.load(),
             vpnConfig = settingsStore.loadVpnConfig()
         )
@@ -124,9 +146,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         observeVpnEngine()
+        NewDeviceMonitorWorker.schedule(application, _uiState.value.newDeviceNotificationsEnabled)
         refresh()
         restartAutoRefresh()
+        checkForUpdates(silent = true)
     }
+
+    private fun builtInVpnConnected(): Boolean =
+        VpnEngineManager.state.value == VpnConnectionState.CONNECTED
 
     private fun observeVpnEngine() {
         viewModelScope.launch {
@@ -134,18 +161,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             VpnEngineManager.state.collect { newState ->
                 _uiState.update { it.copy(vpnState = newState) }
                 if (previousState != VpnConnectionState.CONNECTED && newState == VpnConnectionState.CONNECTED) {
-                    // Automatically refresh router devices/stats as soon as VPN connects!
                     delay(600L)
                     refresh(silent = false)
                 }
                 val wasConnected = previousState == VpnConnectionState.CONNECTED
                 previousState = newState
-                if (wasConnected && newState != VpnConnectionState.CONNECTED &&
-                    newState != VpnConnectionState.CONNECTING
-                ) {
-                    // VPN dropped: re-evaluate the route so the badge reflects home Wi-Fi again
+                if (wasConnected && newState != VpnConnectionState.CONNECTED && newState != VpnConnectionState.CONNECTING) {
                     refresh(silent = true)
                 }
+            }
+        }
+        viewModelScope.launch {
+            VpnEngineManager.sessions.collect { sessions ->
+                _uiState.update { it.copy(vpnSessions = sessions) }
+            }
+        }
+        viewModelScope.launch {
+            VpnEngineManager.steps.collect { steps ->
+                _uiState.update { it.copy(vpnSteps = steps) }
+            }
+        }
+        viewModelScope.launch {
+            VpnEngineManager.friendlyError.collect { err ->
+                _uiState.update { it.copy(vpnFriendlyError = err) }
             }
         }
         viewModelScope.launch {
@@ -165,8 +203,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun builtInVpnConnected(): Boolean =
-        VpnEngineManager.state.value == VpnConnectionState.CONNECTED
+    fun setLanguage(language: AppLanguage) {
+        settingsStore.saveLanguage(language)
+        _uiState.update { it.copy(language = language) }
+    }
+
+    fun openSetupWizard() {
+        _uiState.update { it.copy(showSetupWizard = true) }
+    }
+
+    fun completeSetupWizard() {
+        settingsStore.setSetupWizardCompleted(true)
+        _uiState.update { it.copy(showSetupWizard = false) }
+        refresh(silent = false)
+    }
+
+    fun setNewDeviceNotificationsEnabled(enabled: Boolean) {
+        settingsStore.saveNewDeviceNotificationsEnabled(enabled)
+        NewDeviceMonitorWorker.schedule(getApplication(), enabled)
+        _uiState.update { it.copy(newDeviceNotificationsEnabled = enabled) }
+    }
+
+    fun setDeviceType(device: NetworkDevice, type: DeviceType) {
+        settingsStore.saveDeviceType(device.macAddress, type)
+        _uiState.update { state ->
+            state.copy(
+                devices = state.devices.map { d ->
+                    if (d.macAddress.equals(device.macAddress, ignoreCase = true) && device.macAddress.isNotBlank()) {
+                        d.copy(deviceType = type)
+                    } else d
+                }
+            )
+        }
+    }
 
     fun refresh(silent: Boolean = false) {
         viewModelScope.launch {
@@ -178,8 +247,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             }
 
-            // Auto-Detect flow: on AUTO mode with configured VPN, probe LAN fast (2s) first.
-            // If LAN is unreachable and VPN isn't connected yet, auto-connect built-in VPN!
             if (!settings.demoMode &&
                 settings.password.isNotBlank() &&
                 settings.connectionMode == ConnectionMode.AUTO &&
@@ -192,18 +259,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!lanReachable) {
                     autoVpnAttemptedThisSession = true
                     requestStartVpn(isAutoTrigger = true)
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = null
-                        )
-                    }
+                    _uiState.update { it.copy(isLoading = false, errorMessage = null) }
                     return@launch
                 }
             }
 
             try {
-                val snapshot = repository.fetchSnapshot(settings, builtInVpnConnected())
+                val snapshot = repository.fetchSnapshot(
+                    settings = settings,
+                    preferVpn = builtInVpnConnected(),
+                    deviceTypesByMac = settingsStore.loadDeviceTypes()
+                )
+                val pending = snapshot.devices.filter { it.status == DeviceStatus.PENDING }
+                if (pending.isNotEmpty() && !settings.demoMode) {
+                    NewDeviceNotifier.notifyNewPendingDevices(getApplication(), pending)
+                }
                 _uiState.update {
                     it.copy(
                         devices = snapshot.devices,
@@ -212,15 +282,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         defaultBlockRuleId = snapshot.defaultBlockRuleId,
                         defaultBlockEnabled = snapshot.defaultBlockEnabled,
                         isLoading = false,
-                        errorMessage = null
+                        errorMessage = null,
+                        apiFriendlyError = null
                     )
                 }
             } catch (t: Throwable) {
+                val mapped = ConnectionErrorMapper.mapApiError(t)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         activeRoute = if (it.settings.demoMode) ActiveRoute.DEMO else ActiveRoute.DISCONNECTED,
-                        errorMessage = t.message ?: "تعذر الاتصال بالراوتر"
+                        errorMessage = "[${mapped.code}] ${mapped.title(it.language)}",
+                        apiFriendlyError = mapped
                     )
                 }
             }
@@ -247,6 +320,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 settings = newSettings,
                 testConnectionError = null,
+                apiFriendlyError = null,
                 routerInfo = null
             )
         }
@@ -259,42 +333,140 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testConnection() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isTestingConnection = true, testConnectionError = null, routerInfo = null) }
+            val s = _uiState.value.settings
+            val baseSteps = ConnectionErrorMapper.defaultApiSteps(s.localHost, s.wireguardHost)
+            _uiState.update {
+                it.copy(
+                    isTestingConnection = true,
+                    testConnectionError = null,
+                    apiFriendlyError = null,
+                    routerInfo = null,
+                    apiTestSteps = ConnectionErrorMapper.advanceSteps(baseSteps, 0, failed = false)
+                )
+            }
             try {
-                val info = repository.testConnection(_uiState.value.settings, builtInVpnConnected())
+                if (!builtInVpnConnected()) {
+                    val lanOk = repository.probeLocalReachable(s)
+                    if (!lanOk) {
+                        _uiState.update {
+                            it.copy(apiTestSteps = ConnectionErrorMapper.advanceSteps(baseSteps, 1, failed = false))
+                        }
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(apiTestSteps = ConnectionErrorMapper.advanceSteps(baseSteps, 1, failed = false))
+                    }
+                }
+                _uiState.update {
+                    it.copy(apiTestSteps = ConnectionErrorMapper.advanceSteps(baseSteps, 2, failed = false))
+                }
+                val info = repository.testConnection(s, builtInVpnConnected())
                 _uiState.update {
                     it.copy(
                         isTestingConnection = false,
                         routerInfo = info,
                         activeRoute = info.activeRoute,
                         connectedHost = info.connectedHost,
-                        snackbarMessage = "تم الاتصال بنجاح بـ ${info.identity}"
+                        apiTestSteps = ConnectionErrorMapper.markAllDone(baseSteps),
+                        apiFriendlyError = null,
+                        snackbarMessage = if (it.language == AppLanguage.EN) "Connected to ${info.identity}" else "تم الاتصال بنجاح بـ ${info.identity}"
                     )
                 }
             } catch (t: Throwable) {
+                val mapped = ConnectionErrorMapper.mapApiError(t)
                 _uiState.update {
                     it.copy(
                         isTestingConnection = false,
-                        testConnectionError = t.message ?: "فشل الاتصال بالراوتر"
+                        testConnectionError = mapped.title(it.language),
+                        apiFriendlyError = mapped,
+                        apiTestSteps = ConnectionErrorMapper.advanceSteps(baseSteps, mapped.failedStepIndex, failed = true)
                     )
                 }
             }
         }
     }
 
-    // --- Built-in OpenVPN Controls & 3 Setup Modes ---
+    // --- OTA Updates ---
+
+    fun checkForUpdates(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) _uiState.update { it.copy(isCheckingUpdate = true) }
+            val release = runCatching {
+                OtaUpdateManager.checkLatestRelease(BuildConfig.VERSION_NAME)
+            }.getOrNull()
+            _uiState.update { state ->
+                state.copy(
+                    isCheckingUpdate = false,
+                    availableUpdate = release ?: state.availableUpdate,
+                    snackbarMessage = if (!silent && release == null) {
+                        if (state.language == AppLanguage.EN) "You are already on the latest version (${BuildConfig.VERSION_NAME})"
+                        else "لديك أحدث إصدار بالفعل (${BuildConfig.VERSION_NAME})"
+                    } else state.snackbarMessage
+                )
+            }
+        }
+    }
+
+    fun startOtaUpdate() {
+        val release = _uiState.value.availableUpdate ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(otaDownloadProgress = 0.01f) }
+            try {
+                val apkFile = OtaUpdateManager.downloadApk(getApplication(), release) { p ->
+                    _uiState.update { it.copy(otaDownloadProgress = p) }
+                }
+                _uiState.update { it.copy(otaDownloadProgress = null) }
+                OtaUpdateManager.installApk(getApplication(), apkFile)
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        otaDownloadProgress = null,
+                        snackbarMessage = "OTA Error: ${t.message ?: "Download failed"}"
+                    )
+                }
+            }
+        }
+    }
+
+    // --- QR Config Share & Import ---
+
+    fun importQrConfig(rawPayload: String) {
+        runCatching {
+            val payload = QrCodeManager.decodeConfig(rawPayload)
+            val newSettings = QrCodeManager.applyPayloadToSettings(_uiState.value.settings, payload)
+            val newVpn = QrCodeManager.applyPayloadToVpn(_uiState.value.vpnConfig, payload)
+            settingsStore.save(newSettings)
+            settingsStore.saveVpnConfig(newVpn)
+            _uiState.update {
+                it.copy(
+                    settings = newSettings,
+                    vpnConfig = newVpn,
+                    snackbarMessage = if (it.language == AppLanguage.EN) "Config imported successfully" else "تم استيراد الإعدادات بنجاح"
+                )
+            }
+            refresh(silent = false)
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (it.language == AppLanguage.EN) "Invalid QR code: ${err.message}" else "كود QR غير صالح: ${err.message}"
+                )
+            }
+        }
+    }
+
+    // --- Built-in OpenVPN Controls ---
 
     fun runAutoVpnSetup() {
         viewModelScope.launch {
             val settings = _uiState.value.settings
             if (settings.demoMode) {
-                _uiState.update { it.copy(snackbarMessage = "أوقف الوضع التجريبي أولاً لتفعيل VPN على الراوتر الحقيقي") }
+                _uiState.update { it.copy(snackbarMessage = if (it.language == AppLanguage.EN) "Disable Demo Mode first" else "أوقف الوضع التجريبي أولاً لتفعيل VPN على الراوتر الحقيقي") }
                 return@launch
             }
             _uiState.update {
                 it.copy(
                     isProvisioningVpn = true,
-                    vpnProvisionProgress = "جاري الاتصال بالراوتر على Wi-Fi البيت..."
+                    vpnProvisionProgress = if (it.language == AppLanguage.EN) "Connecting to router on Home Wi-Fi..." else "جاري الاتصال بالراوتر على Wi-Fi البيت..."
                 )
             }
             try {
@@ -314,7 +486,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         vpnConfig = result.config,
                         isProvisioningVpn = false,
                         vpnProvisionProgress = null,
-                        snackbarMessage = "تم تفعيل الـ VPN المدمج تلقائيًا على ${result.ddnsHost}"
+                        snackbarMessage = if (it.language == AppLanguage.EN) "Built-in VPN configured on ${result.ddnsHost}" else "تم تفعيل الـ VPN المدمج تلقائيًا على ${result.ddnsHost}"
                     )
                 }
             } catch (t: Throwable) {
@@ -322,41 +494,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isProvisioningVpn = false,
                         vpnProvisionProgress = null,
-                        snackbarMessage = "تعذر التفعيل التلقائي: ${t.message ?: "تحقق من اتصال Wi-Fi البيت"}"
+                        snackbarMessage = (if (it.language == AppLanguage.EN) "Auto-Setup failed: " else "تعذر التفعيل التلقائي: ") + (t.message ?: "")
                     )
                 }
             }
         }
     }
 
-    fun saveManualVpnConfig(
-        serverHost: String,
-        serverPort: Int,
-        protocol: String,
-        username: String,
-        password: String,
-        caCertPem: String
-    ) {
+    fun saveManualVpnConfig(serverHost: String, serverPort: Int, protocol: String, username: String, password: String, caCertPem: String) {
         val cleanHost = serverHost.trim()
         if (cleanHost.isBlank()) {
-            _uiState.update { it.copy(snackbarMessage = "أدخل عنوان السيرفر أو DDNS أولاً") }
+            _uiState.update { it.copy(snackbarMessage = if (it.language == AppLanguage.EN) "Enter Server Host / DDNS first" else "أدخل عنوان السيرفر أو DDNS أولاً") }
             return
         }
         val safePort = if (serverPort in 1..65535) serverPort else 443
         val cleanProto = if (protocol.lowercase().startsWith("udp")) "udp" else "tcp"
         val lanNet = OvpnProfileBuilder.deriveLanNetwork(_uiState.value.settings.localHost)
-        val generated = OvpnProfileBuilder.buildClientProfile(
-            host = cleanHost,
-            port = safePort,
-            protocol = cleanProto,
-            lanSubnet = lanNet,
-            vpnSubnet = "10.10.20.0",
-            caPem = caCertPem.trim().ifBlank { null }
-        )
+        val generated = OvpnProfileBuilder.buildClientProfile(cleanHost, safePort, cleanProto, lanNet, "10.10.20.0", caCertPem.trim().ifBlank { null })
         val config = _uiState.value.vpnConfig.copy(
             setupMode = VpnSetupMode.MANUAL,
             profileContent = generated,
-            profileName = "يدوي: $cleanHost:$safePort",
+            profileName = "Manual: $cleanHost:$safePort",
             serverHost = cleanHost,
             serverPort = safePort,
             protocol = cleanProto,
@@ -366,20 +524,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             configuredAtMillis = System.currentTimeMillis()
         )
         settingsStore.saveVpnConfig(config)
-        _uiState.update {
-            it.copy(
-                vpnConfig = config,
-                snackbarMessage = "تم حفظ إعدادات الـ VPN اليدوية"
-            )
-        }
+        _uiState.update { it.copy(vpnConfig = config, snackbarMessage = if (it.language == AppLanguage.EN) "Manual VPN settings saved" else "تم حفظ إعدادات الـ VPN اليدوية") }
     }
 
-    fun importOvpnProfile(
-        fileName: String,
-        content: String,
-        username: String,
-        password: String
-    ) {
+    fun importOvpnProfile(fileName: String, content: String, username: String, password: String) {
         val error = OvpnProfileBuilder.validateProfile(content)
         if (error != null) {
             _uiState.update { it.copy(snackbarMessage = error) }
@@ -398,26 +546,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             configuredAtMillis = System.currentTimeMillis()
         )
         settingsStore.saveVpnConfig(config)
-        _uiState.update {
-            it.copy(
-                vpnConfig = config,
-                snackbarMessage = "تم استيراد ملف VPN بنجاح (${summary.remoteHost}:${summary.remotePort})"
-            )
-        }
+        _uiState.update { it.copy(vpnConfig = config, snackbarMessage = "Imported (${summary.remoteHost}:${summary.remotePort})") }
     }
 
     fun updateVpnCredentials(username: String, password: String) {
-        val updated = _uiState.value.vpnConfig.copy(
-            username = username.trim(),
-            password = password
-        )
+        val updated = _uiState.value.vpnConfig.copy(username = username.trim(), password = password)
         settingsStore.saveVpnConfig(updated)
-        _uiState.update {
-            it.copy(
-                vpnConfig = updated,
-                snackbarMessage = "تم تحديث بيانات دخول VPN"
-            )
-        }
+        _uiState.update { it.copy(vpnConfig = updated, snackbarMessage = if (it.language == AppLanguage.EN) "VPN credentials saved" else "تم تحديث بيانات دخول VPN") }
     }
 
     fun setVpnAutoConnect(enabled: Boolean) {
@@ -429,12 +564,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearVpnConfig() {
         VpnEngineManager.stopVpn(getApplication())
         settingsStore.clearVpnConfig()
-        _uiState.update {
-            it.copy(
-                vpnConfig = VpnConfig(),
-                snackbarMessage = "تم مسح إعدادات VPN"
-            )
-        }
+        _uiState.update { it.copy(vpnConfig = VpnConfig(), snackbarMessage = if (it.language == AppLanguage.EN) "VPN config cleared" else "تم مسح إعدادات VPN") }
     }
 
     fun toggleVpn() {
@@ -450,7 +580,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cfg = _uiState.value.vpnConfig
         if (!cfg.isConfigured) {
             if (!isAutoTrigger) {
-                _uiState.update { it.copy(snackbarMessage = "فعّل VPN المدمج من شاشة الإعدادات أولاً") }
+                _uiState.update { it.copy(snackbarMessage = if (it.language == AppLanguage.EN) "Configure Built-in VPN in Settings first" else "فعّل VPN المدمج من شاشة الإعدادات أولاً") }
             }
             return
         }
@@ -474,7 +604,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 VpnEngineManager.startVpn(getApplication(), cfg, _uiState.value.settings.localHost)
             }
         } else {
-            _uiState.update { it.copy(snackbarMessage = "يلزم السماح بصلاحية VPN للاتصال عن بُعد") }
+            VpnEngineManager.recordPermissionDenied()
+            _uiState.update { it.copy(snackbarMessage = if (it.language == AppLanguage.EN) "VPN permission is required" else "يلزم السماح بصلاحية VPN للاتصال عن بُعد") }
         }
     }
 
@@ -482,36 +613,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         VpnEngineManager.clearLogs()
     }
 
-    // --- Existing Device Management Actions ---
+    // --- Device Management, Data Quotas & Parental Controls ---
 
     fun approveDevice(device: NetworkDevice) {
-        runAction("تم قبول ${device.displayName} وفتح الإنترنت له") {
+        runAction(if (_uiState.value.language == AppLanguage.EN) "Allowed ${device.displayName}" else "تم قبول ${device.displayName} وفتح الإنترنت له") {
             repository.approveDevice(_uiState.value.settings, device)
         }
     }
 
     fun rejectDevice(device: NetworkDevice) {
-        runAction("تم حظر ${device.displayName} من الإنترنت") {
+        runAction(if (_uiState.value.language == AppLanguage.EN) "Blocked ${device.displayName}" else "تم حظر ${device.displayName} من الإنترنت") {
             repository.rejectDevice(_uiState.value.settings, device)
         }
     }
 
     fun renameDevice(device: NetworkDevice, newName: String) {
         if (newName.isBlank()) return
-        runAction("تم تغيير اسم الجهاز إلى $newName") {
+        runAction(if (_uiState.value.language == AppLanguage.EN) "Renamed to $newName" else "تم تغيير اسم الجهاز إلى $newName") {
             repository.renameDevice(_uiState.value.settings, device, newName)
         }
     }
 
+    fun setDataQuota(device: NetworkDevice, quotaBytes: Long) {
+        runAction(if (_uiState.value.language == AppLanguage.EN) "Data quota updated" else "تم تحديث حصة البيانات للجهاز") {
+            repository.setDataQuota(_uiState.value.settings, device, quotaBytes, builtInVpnConnected())
+        }
+    }
+
+    fun resetDataQuota(device: NetworkDevice) {
+        runAction(if (_uiState.value.language == AppLanguage.EN) "Data quota reset" else "تم تصفير حصة البيانات لـ ${device.displayName}") {
+            repository.resetDataQuota(_uiState.value.settings, device, builtInVpnConnected())
+        }
+    }
+
+    fun pauseDevice(device: NetworkDevice, timeout: String) {
+        runAction(if (_uiState.value.language == AppLanguage.EN) "Paused ${device.displayName} for $timeout" else "تم إيقاف الإنترنت مؤقتًا لـ ${device.displayName} ($timeout)") {
+            repository.pauseDevice(_uiState.value.settings, device, timeout, builtInVpnConnected())
+        }
+    }
+
+    fun resumeDevice(device: NetworkDevice) {
+        runAction(if (_uiState.value.language == AppLanguage.EN) "Resumed ${device.displayName}" else "تم استئناف الإنترنت لـ ${device.displayName}") {
+            repository.resumeDevice(_uiState.value.settings, device, builtInVpnConnected())
+        }
+    }
+
+    fun setBedtimeSchedule(device: NetworkDevice, startTime: String, endTime: String) {
+        runAction(if (_uiState.value.language == AppLanguage.EN) "Bedtime schedule saved ($startTime – $endTime)" else "تم حفظ جدول النوم ($startTime – $endTime)") {
+            repository.setBedtimeSchedule(_uiState.value.settings, device, startTime, endTime, builtInVpnConnected())
+        }
+    }
+
+    fun removeBedtimeSchedule(device: NetworkDevice) {
+        runAction(if (_uiState.value.language == AppLanguage.EN) "Bedtime schedule removed" else "تم إلغاء جدول النوم لـ ${device.displayName}") {
+            repository.removeBedtimeSchedule(_uiState.value.settings, device, builtInVpnConnected())
+        }
+    }
+
     fun setSpeedLimit(device: NetworkDevice, maxLimit: String) {
-        val label = if (maxLimit == "0/0") "بدون حد" else maxLimit
-        runAction("تم تحديث حد السرعة إلى $label") {
+        runAction(if (_uiState.value.language == AppLanguage.EN) "Speed limit updated" else "تم تحديث حد السرعة") {
             repository.setSpeedLimit(_uiState.value.settings, device, maxLimit)
         }
     }
 
     fun resetCounters(device: NetworkDevice) {
-        runAction("تم تصفير عداد الاستهلاك لـ ${device.displayName}") {
+        runAction(if (_uiState.value.language == AppLanguage.EN) "Counters reset" else "تم تصفير عداد الاستهلاك لـ ${device.displayName}") {
             repository.resetDeviceCounters(_uiState.value.settings, device)
         }
     }
@@ -520,38 +686,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val ruleId = _uiState.value.defaultBlockRuleId
         if (ruleId.isNullOrBlank()) {
             _uiState.update {
-                it.copy(snackbarMessage = "قاعدة القفل الافتراضي غير موجودة — شغّل سكريبت الإعداد على MikroTik أولاً")
+                it.copy(snackbarMessage = if (it.language == AppLanguage.EN) "Default Block rule not found — run setup script first" else "قاعدة القفل الافتراضي غير موجودة — شغّل سكريبت الإعداد على MikroTik أولاً")
             }
             return
         }
-        val msg = if (enable) "تم تفعيل القفل الافتراضي للأجهزة الجديدة" else "تم إيقاف القفل الافتراضي مؤقتًا"
+        val msg = if (_uiState.value.language == AppLanguage.EN) {
+            if (enable) "Default Block enabled" else "Default Block paused"
+        } else {
+            if (enable) "تم تفعيل القفل الافتراضي للأجهزة الجديدة" else "تم إيقاف القفل الافتراضي مؤقتًا"
+        }
         runAction(msg) {
             repository.setDefaultBlockEnabled(_uiState.value.settings, ruleId, enable)
         }
     }
 
-    fun setSortOption(option: DeviceSortOption) {
-        _uiState.update { it.copy(sortOption = option) }
-    }
-
-    fun setSearchQuery(query: String) {
-        _uiState.update { it.copy(searchQuery = query) }
-    }
-
-    fun selectDevice(ip: String?) {
-        _uiState.update { it.copy(selectedDeviceIp = ip) }
-    }
-
-    fun consumeSnackbar() {
-        _uiState.update { it.copy(snackbarMessage = null) }
-    }
+    fun setSortOption(option: DeviceSortOption) { _uiState.update { it.copy(sortOption = option) } }
+    fun setSearchQuery(query: String) { _uiState.update { it.copy(searchQuery = query) } }
+    fun selectDevice(ip: String?) { _uiState.update { it.copy(selectedDeviceIp = ip) } }
+    fun consumeSnackbar() { _uiState.update { it.copy(snackbarMessage = null) } }
 
     private fun runAction(successMessage: String, block: suspend () -> Unit) {
         viewModelScope.launch {
             _uiState.update { it.copy(isActionRunning = true) }
             try {
                 block()
-                val snapshot = repository.fetchSnapshot(_uiState.value.settings, builtInVpnConnected())
+                val snapshot = repository.fetchSnapshot(
+                    settings = _uiState.value.settings,
+                    preferVpn = builtInVpnConnected(),
+                    deviceTypesByMac = settingsStore.loadDeviceTypes()
+                )
                 _uiState.update {
                     it.copy(
                         devices = snapshot.devices,
@@ -564,10 +727,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } catch (t: Throwable) {
+                val mapped = ConnectionErrorMapper.mapApiError(t)
                 _uiState.update {
                     it.copy(
                         isActionRunning = false,
-                        snackbarMessage = "خطأ: " + (t.message ?: "تعذر تنفيذ العملية")
+                        apiFriendlyError = mapped,
+                        snackbarMessage = "[${mapped.code}] ${mapped.title(it.language)}"
                     )
                 }
             }

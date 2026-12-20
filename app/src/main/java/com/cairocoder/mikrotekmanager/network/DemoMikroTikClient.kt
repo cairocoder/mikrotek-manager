@@ -13,31 +13,31 @@ class DemoMikroTikClient : MikroTikClient {
     private var nextId = 100
 
     private val leases = mutableListOf(
-        DhcpLease("*1", "192.168.88.10", "02:00:00:00:01:01", "Home-iPhone", "موبايل المنزل", "bound", false, "0s"),
-        DhcpLease("*2", "192.168.88.11", "02:00:00:00:01:02", "Work-Laptop", "لابتوب الشغل", "bound", false, "0s"),
-        DhcpLease("*3", "192.168.88.12", "02:00:00:00:01:03", "Family-iPhone", "موبايل العائلة", "bound", false, "12s"),
-        DhcpLease("*4", "192.168.88.13", "02:00:00:00:01:04", "Kids-iPad", "آيباد الأطفال", "bound", false, "3s"),
-        DhcpLease("*5", "192.168.88.14", "02:00:00:00:01:05", "Samsung-QLED-TV", "تلفزيون الريسبشن", "bound", false, "0s"),
-        DhcpLease("*6", "192.168.88.15", "02:00:00:00:01:06", "PS5-LivingRoom", "بلايستيشن 5", "waiting", false, "2h14m"),
-        DhcpLease("*7", "192.168.88.42", "02:00:00:00:01:07", "Redmi-Note-13", "", "bound", true, "18s"),
-        DhcpLease("*8", "192.168.88.43", "02:00:00:00:01:08", "Guest-Laptop", "", "bound", true, "45s"),
-        DhcpLease("*9", "192.168.88.60", "02:00:00:00:01:09", "Unknown-Android", "جهاز غير معروف", "bound", false, "5m")
+        DhcpLease("*1", "192.168.88.10", "A4:83:E7:21:4C:11", "Said-iPhone", "هاتف المنزل", "bound", false, "0s"),
+        DhcpLease("*2", "192.168.88.11", "BC:D0:74:8A:91:02", "Ahmed-MBP", "لابتوب الشغل", "bound", false, "0s"),
+        DhcpLease("*3", "192.168.88.12", "D8:BB:C1:44:2E:09", "Family-iPhone", "هاتف العائلة", "bound", false, "12s"),
+        DhcpLease("*4", "192.168.88.13", "F0:99:B6:32:17:AA", "Kids-iPad", "آيباد الأطفال", "bound", false, "3s"),
+        DhcpLease("*5", "192.168.88.14", "7C:2E:BD:55:90:FE", "Samsung-QLED-TV", "تلفزيون الريسبشن", "bound", false, "0s"),
+        DhcpLease("*6", "192.168.88.15", "E4:5F:01:6B:33:C0", "PS5-LivingRoom", "بلايستيشن 5", "waiting", false, "2h14m"),
+        DhcpLease("*7", "192.168.88.42", "52:54:00:AB:CD:19", "Redmi-Note-13", "", "bound", true, "18s"),
+        DhcpLease("*8", "192.168.88.43", "3C:7C:3F:99:10:88", "Guest-Laptop", "", "bound", true, "45s"),
+        DhcpLease("*9", "192.168.88.60", "98:FA:9B:04:77:21", "Unknown-Android", "جهاز غير معروف", "bound", false, "5m")
     )
 
     private val addressLists = mutableListOf(
-        AddressListEntry("*A1", "approved_devices", "192.168.88.10", "02:00:00:00:01:01 | موبايل المنزل"),
-        AddressListEntry("*A2", "approved_devices", "192.168.88.11", "02:00:00:00:01:02 | لابتوب الشغل"),
-        AddressListEntry("*A3", "approved_devices", "192.168.88.12", "02:00:00:00:01:03 | موبايل العائلة"),
-        AddressListEntry("*A4", "approved_devices", "192.168.88.13", "02:00:00:00:01:04 | آيباد الأطفال"),
-        AddressListEntry("*A5", "approved_devices", "192.168.88.14", "02:00:00:00:01:05 | تلفزيون الريسبشن"),
-        AddressListEntry("*A6", "approved_devices", "192.168.88.15", "02:00:00:00:01:06 | بلايستيشن 5"),
-        AddressListEntry("*R1", "rejected_devices", "192.168.88.60", "02:00:00:00:01:09 | جهاز غير معروف")
+        AddressListEntry("*A1", "approved_devices", "192.168.88.10", "A4:83:E7:21:4C:11 | هاتف المنزل"),
+        AddressListEntry("*A2", "approved_devices", "192.168.88.11", "BC:D0:74:8A:91:02 | لابتوب الشغل"),
+        AddressListEntry("*A3", "approved_devices", "192.168.88.12", "D8:BB:C1:44:2E:09 | هاتف العائلة"),
+        AddressListEntry("*A4", "approved_devices", "192.168.88.13", "F0:99:B6:32:17:AA | آيباد الأطفال"),
+        AddressListEntry("*A5", "approved_devices", "192.168.88.14", "7C:2E:BD:55:90:FE | تلفزيون الريسبشن"),
+        AddressListEntry("*A6", "approved_devices", "192.168.88.15", "E4:5F:01:6B:33:C0 | بلايستيشن 5"),
+        AddressListEntry("*R1", "rejected_devices", "192.168.88.60", "98:FA:9B:04:77:21 | جهاز غير معروف")
     )
 
     private val queues = mutableListOf(
-        SimpleQueueEntry("*Q1", "dev-192.168.88.10", "192.168.88.10", 412_000_000L, 2_850_000_000L, 420_000L, 3_600_000L, "0/0", "موبايل المنزل"),
+        SimpleQueueEntry("*Q1", "dev-192.168.88.10", "192.168.88.10", 412_000_000L, 2_850_000_000L, 420_000L, 3_600_000L, "0/0", "هاتف المنزل"),
         SimpleQueueEntry("*Q2", "dev-192.168.88.11", "192.168.88.11", 1_920_000_000L, 8_420_000_000L, 1_850_000L, 12_400_000L, "0/0", "لابتوب الشغل"),
-        SimpleQueueEntry("*Q3", "dev-192.168.88.12", "192.168.88.12", 290_000_000L, 1_740_000_000L, 120_000L, 1_250_000L, "0/0", "موبايل العائلة"),
+        SimpleQueueEntry("*Q3", "dev-192.168.88.12", "192.168.88.12", 290_000_000L, 1_740_000_000L, 120_000L, 1_250_000L, "0/0", "هاتف العائلة"),
         SimpleQueueEntry("*Q4", "dev-192.168.88.13", "192.168.88.13", 145_000_000L, 4_120_000_000L, 210_000L, 4_800_000L, "10M/10M", "آيباد الأطفال"),
         SimpleQueueEntry("*Q5", "dev-192.168.88.14", "192.168.88.14", 310_000_000L, 14_600_000_000L, 350_000L, 16_200_000L, "20M/20M", "تلفزيون الريسبشن"),
         SimpleQueueEntry("*Q6", "dev-192.168.88.15", "192.168.88.15", 890_000_000L, 22_300_000_000L, 0L, 0L, "0/0", "بلايستيشن 5")
@@ -118,24 +118,3 @@ class DemoMikroTikClient : MikroTikClient {
         val idx = queues.indexOfFirst { it.id == queueId }
         if (idx >= 0) {
             val cur = queues[idx]
-            queues[idx] = cur.copy(
-                maxLimit = maxLimit ?: cur.maxLimit,
-                comment = comment ?: cur.comment
-            )
-        }
-    }
-
-    override suspend fun resetSimpleQueueCounters(queueId: String) {
-        val idx = queues.indexOfFirst { it.id == queueId }
-        if (idx >= 0) {
-            queues[idx] = queues[idx].copy(downloadBytes = 0L, uploadBytes = 0L)
-        }
-    }
-
-    override suspend fun setFirewallRuleDisabled(ruleId: String, disabled: Boolean) {
-        val idx = firewallRules.indexOfFirst { it.id == ruleId }
-        if (idx >= 0) {
-            firewallRules[idx] = firewallRules[idx].copy(disabled = disabled)
-        }
-    }
-}

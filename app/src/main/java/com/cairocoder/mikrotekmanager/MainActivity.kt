@@ -1,7 +1,10 @@
 package com.cairocoder.mikrotekmanager
 
+import android.Manifest
 import android.app.Activity
-import android.net.Uri
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
@@ -9,34 +12,43 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -48,12 +60,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.core.content.ContextCompat
+import com.cairocoder.mikrotekmanager.notifications.NewDeviceMonitorWorker
+import com.cairocoder.mikrotekmanager.notifications.NewDeviceNotifier
 import com.cairocoder.mikrotekmanager.ui.BlockedScreen
 import com.cairocoder.mikrotekmanager.ui.ConnectionBadge
 import com.cairocoder.mikrotekmanager.ui.DeviceDetailSheet
@@ -61,19 +76,30 @@ import com.cairocoder.mikrotekmanager.ui.DevicesScreen
 import com.cairocoder.mikrotekmanager.ui.MainViewModel
 import com.cairocoder.mikrotekmanager.ui.MikrotekTheme
 import com.cairocoder.mikrotekmanager.ui.PendingScreen
+import com.cairocoder.mikrotekmanager.ui.QrImportDialog
+import com.cairocoder.mikrotekmanager.ui.QrShareDialog
+import com.cairocoder.mikrotekmanager.ui.RoseRed
 import com.cairocoder.mikrotekmanager.ui.SettingsScreen
+import com.cairocoder.mikrotekmanager.ui.SetupWizardScreen
+import com.cairocoder.mikrotekmanager.ui.SkyBlue
 import com.cairocoder.mikrotekmanager.ui.VpnLogDialog
 import com.cairocoder.mikrotekmanager.ui.VpnStatusBar
+import com.cairocoder.mikrotekmanager.util.AppStrings
+import com.cairocoder.mikrotekmanager.util.LocalAppStrings
+import com.cairocoder.mikrotekmanager.util.QrCodeManager
 
 class MainActivity : ComponentActivity() {
+    private val viewModel: MainViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        NewDeviceNotifier.ensureChannel(this)
+        NewDeviceMonitorWorker.schedule(this, true)
+
         setContent {
             MikrotekTheme {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    MikrotekApp()
-                }
+                MikrotekApp(viewModel)
             }
         }
     }
@@ -81,207 +107,327 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MikrotekApp(vm: MainViewModel = viewModel()) {
+private fun MikrotekApp(vm: MainViewModel) {
     val state by vm.uiState.collectAsState()
-    val context = LocalContext.current
-    var currentTab by remember { mutableIntStateOf(0) }
-    var showVpnLogs by remember { mutableStateOf(false) }
+    val strings = remember(state.language) { AppStrings.forLanguage(state.language) }
+    val layoutDirection = if (strings.isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
-    // Android VpnService.prepare() consent launcher
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showVpnLogs by remember { mutableStateOf(false) }
+    var showQrShare by remember { mutableStateOf(false) }
+    var showQrImport by remember { mutableStateOf(false) }
+    var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* optional */ }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (!granted) notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        vm.onVpnPermissionResult(granted = result.resultCode == Activity.RESULT_OK)
+        vm.onVpnPermissionResult(result.resultCode == Activity.RESULT_OK)
     }
 
-    // OpenDocument file picker for .ovpn import (Tab 3)
-    val ovpnPickerLauncher = rememberLauncherForActivityResult(
+    LaunchedEffect(state.pendingVpnPermissionIntent) {
+        val intent = state.pendingVpnPermissionIntent ?: return@LaunchedEffect
+        vm.consumeVpnPermissionIntent()
+        vpnPermissionLauncher.launch(intent)
+    }
+
+    val ovpnPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
+    ) { uri ->
         if (uri != null) {
-            val fileName = runCatching {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) c.getString(0) else null
+            runCatching {
+                val fileName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (cursor.moveToFirst() && nameIdx >= 0) cursor.getString(nameIdx) else null
+                } ?: "imported.ovpn"
+                val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (content.isNotBlank()) {
+                    vm.importOvpnProfile(fileName, content, state.vpnConfig.username, state.vpnConfig.password)
                 }
-            }.getOrNull() ?: "profile.ovpn"
-
-            val content = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull().orEmpty()
-
-            if (content.isNotBlank()) {
-                vm.importOvpnProfile(
-                    fileName = fileName,
-                    content = content,
-                    username = state.vpnConfig.username,
-                    password = state.vpnConfig.password
-                )
             }
         }
     }
 
-    LaunchedEffect(state.pendingVpnPermissionIntent) {
-        val intent = state.pendingVpnPermissionIntent
-        if (intent != null) {
-            vm.consumeVpnPermissionIntent()
-            vpnPermissionLauncher.launch(intent)
+    val qrImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val bmp = BitmapFactory.decodeStream(stream)
+                    val decoded = bmp?.let { QrCodeManager.decodeQrFromBitmap(it) }
+                    vm.importQrConfig(decoded.orEmpty())
+                }
+            }
         }
     }
 
     LaunchedEffect(state.snackbarMessage) {
-        val msg = state.snackbarMessage
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
-            vm.consumeSnackbar()
-        }
+        val msg = state.snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        vm.consumeSnackbar()
     }
 
-    if (showVpnLogs) {
-        VpnLogDialog(
-            vpnState = state.vpnState,
-            lastError = state.vpnLastError,
-            logs = state.vpnLogs,
-            onClear = { vm.clearVpnLogs() },
-            onDismiss = { showVpnLogs = false }
-        )
-    }
-
-    val pendingCount = state.pendingDevices.size
-
-    state.selectedDevice?.let { device ->
-        DeviceDetailSheet(
-            device = device,
-            onDismiss = { vm.selectDevice(null) },
-            onRename = { vm.renameDevice(device, it) },
-            onSetSpeedLimit = { vm.setSpeedLimit(device, it) },
-            onResetCounters = { vm.resetCounters(device) },
-            onBlock = { vm.rejectDevice(device) }
-        )
-    }
-
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Mikrotek Manager",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        ConnectionBadge(route = state.displayRoute)
-                    }
-                },
-                actions = {
-                    if (state.isLoading || state.isActionRunning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .padding(end = 12.dp)
-                                .size(22.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        IconButton(onClick = { vm.refresh() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "تحديث")
-                        }
-                    }
-                }
+    CompositionLocalProvider(
+        LocalAppStrings provides strings,
+        LocalLayoutDirection provides layoutDirection
+    ) {
+        if (state.showSetupWizard) {
+            SetupWizardScreen(
+                state = state,
+                onSelectLanguage = vm::setLanguage,
+                onSaveSettings = { vm.updateSettings(it, triggerRefresh = false) },
+                onTestConnection = vm::testConnection,
+                onToggleDefaultBlock = vm::toggleDefaultBlock,
+                onRunAutoVpnSetup = vm::runAutoVpnSetup,
+                onFinish = vm::completeSetupWizard
             )
-        },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = currentTab == 0,
-                    onClick = { currentTab = 0 },
-                    label = { Text("الطلبات") },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (pendingCount > 0) {
-                                    Badge { Text(pendingCount.toString()) }
+            return@CompositionLocalProvider
+        }
+
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(strings.appTitle, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+                            state.routerInfo?.let { info ->
+                                Text(
+                                    text = "${info.identity} • ${info.version}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        ConnectionBadge(route = state.displayRoute, isLoading = state.isLoading)
+                        IconButton(onClick = { vm.refresh(silent = false) }) {
+                            if (state.isLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Refresh, contentDescription = strings.refresh)
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = {
+                            BadgedBox(badge = {
+                                if (state.pendingDevices.isNotEmpty()) {
+                                    Badge { Text(state.pendingDevices.size.toString()) }
+                                }
+                            }) {
+                                Icon(Icons.Default.HourglassTop, contentDescription = null)
+                            }
+                        },
+                        label = { Text(strings.tabRequests) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Default.Devices, contentDescription = null) },
+                        label = { Text(strings.tabDevices) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Default.Block, contentDescription = null) },
+                        label = { Text(strings.tabBlocked) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                        label = { Text(strings.tabSettings) }
+                    )
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                val update = state.availableUpdate
+                if (update != null && dismissedUpdateTag != update.tagName) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = SkyBlue.copy(alpha = 0.16f)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "${strings.updateAvailableBanner}: ${update.tagName}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SkyBlue
+                                    )
+                                }
+                                if (state.otaDownloadProgress == null) {
+                                    Row {
+                                        Button(
+                                            onClick = { vm.startOtaUpdate() },
+                                            colors = ButtonDefaults.buttonColors(containerColor = SkyBlue, contentColor = Color.White)
+                                        ) {
+                                            Text(strings.updateNow, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        TextButton(onClick = { dismissedUpdateTag = update.tagName }) {
+                                            Text(strings.close, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
                                 }
                             }
-                        ) {
-                            Icon(Icons.Default.NotificationsActive, contentDescription = "الطلبات")
+                            state.otaDownloadProgress?.let { progress ->
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 1,
-                    onClick = { currentTab = 1 },
-                    label = { Text("الأجهزة") },
-                    icon = { Icon(Icons.Default.Devices, contentDescription = "الأجهزة") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 2,
-                    onClick = { currentTab = 2 },
-                    label = { Text("المرفوضة") },
-                    icon = { Icon(Icons.Default.Block, contentDescription = "المرفوضة") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 3,
-                    onClick = { currentTab = 3 },
-                    label = { Text("الإعدادات") },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = "الإعدادات") }
-                )
-            }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            VpnStatusBar(
-                vpnConfig = state.vpnConfig,
-                vpnState = state.vpnState,
-                assignedIp = state.vpnAssignedIp,
-                onToggleVpn = { vm.toggleVpn() },
-                onOpenLogs = { showVpnLogs = true },
-                onOpenVpnSettings = { currentTab = 3 }
-            )
+                }
 
-            Box(modifier = Modifier.weight(1f)) {
-                when (currentTab) {
-                    0 -> PendingScreen(
-                        state = state,
-                        onApprove = { vm.approveDevice(it) },
-                        onReject = { vm.rejectDevice(it) },
-                        onRefresh = { vm.refresh() }
-                    )
-                    1 -> DevicesScreen(
-                        state = state,
-                        onSearchChange = { vm.setSearchQuery(it) },
-                        onSortChange = { vm.setSortOption(it) },
-                        onDeviceClick = { vm.selectDevice(it.ip) },
-                        onRefresh = { vm.refresh() }
-                    )
-                    2 -> BlockedScreen(
-                        state = state,
-                        onUnblockAndApprove = { vm.approveDevice(it) },
-                        onRefresh = { vm.refresh() }
-                    )
-                    3 -> SettingsScreen(
-                        state = state,
-                        onSaveSettings = { vm.updateSettings(it) },
-                        onTestConnection = { vm.testConnection() },
-                        onToggleDefaultBlock = { vm.toggleDefaultBlock(it) },
-                        onRunAutoVpnSetup = { vm.runAutoVpnSetup() },
-                        onSaveManualVpn = { host, port, proto, user, pass, caPem ->
-                            vm.saveManualVpnConfig(host, port, proto, user, pass, caPem)
-                        },
-                        onPickOvpnFile = { ovpnPickerLauncher.launch(arrayOf("*/*")) },
-                        onUpdateVpnCredentials = { user, pass -> vm.updateVpnCredentials(user, pass) },
-                        onToggleVpnAutoConnect = { vm.setVpnAutoConnect(it) },
-                        onToggleVpn = { vm.toggleVpn() },
-                        onClearVpn = { vm.clearVpnConfig() },
-                        onOpenVpnLogs = { showVpnLogs = true }
-                    )
+                VpnStatusBar(
+                    vpnConfig = state.vpnConfig,
+                    vpnState = state.vpnState,
+                    assignedIp = state.vpnAssignedIp,
+                    onToggleVpn = vm::toggleVpn,
+                    onOpenLogs = { showVpnLogs = true },
+                    onOpenVpnSettings = { selectedTab = 3 }
+                )
+
+                state.errorMessage?.let { err ->
+                    Surface(
+                        color = RoseRed.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = RoseRed, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { vm.refresh(silent = false) }) { Text(strings.retry, color = RoseRed) }
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    when (selectedTab) {
+                        0 -> PendingScreen(
+                            state = state,
+                            onApprove = vm::approveDevice,
+                            onReject = vm::rejectDevice,
+                            onSwitchTab = { selectedTab = it }
+                        )
+                        1 -> DevicesScreen(
+                            state = state,
+                            onSearchChange = vm::setSearchQuery,
+                            onSelectDevice = { vm.selectDevice(it.ip) }
+                        )
+                        2 -> BlockedScreen(
+                            state = state,
+                            onUnblock = vm::approveDevice
+                        )
+                        else -> SettingsScreen(
+                            state = state,
+                            onSelectLanguage = vm::setLanguage,
+                            onToggleNotifications = vm::setNewDeviceNotificationsEnabled,
+                            onSaveSettings = { vm.updateSettings(it, triggerRefresh = true) },
+                            onTestConnection = vm::testConnection,
+                            onToggleDefaultBlock = vm::toggleDefaultBlock,
+                            onRunAutoVpnSetup = vm::runAutoVpnSetup,
+                            onSaveManualVpn = vm::saveManualVpnConfig,
+                            onPickOvpnFile = { ovpnPicker.launch(arrayOf("*/*")) },
+                            onUpdateVpnCredentials = vm::updateVpnCredentials,
+                            onToggleVpnAutoConnect = vm::setVpnAutoConnect,
+                            onToggleVpn = vm::toggleVpn,
+                            onClearVpn = vm::clearVpnConfig,
+                            onOpenVpnLogs = { showVpnLogs = true },
+                            onOpenSetupWizard = vm::openSetupWizard,
+                            onOpenQrShare = { showQrShare = true },
+                            onOpenQrImport = { showQrImport = true },
+                            onCheckUpdates = { vm.checkForUpdates(silent = false) }
+                        )
+                    }
                 }
             }
+        }
+
+        state.selectedDevice?.let { device ->
+            DeviceDetailSheet(
+                device = device,
+                onDismiss = { vm.selectDevice(null) },
+                onRename = { newName -> vm.renameDevice(device, newName) },
+                onChangeDeviceType = { type -> vm.setDeviceType(device, type) },
+                onSetDataQuota = { preset -> vm.setDataQuota(device, preset.bytes) },
+                onResetQuota = { vm.resetDataQuota(device) },
+                onPauseDevice = { dur -> vm.pauseDevice(device, dur) },
+                onResumeDevice = { vm.resumeDevice(device) },
+                onSetBedtime = { start, end -> vm.setBedtimeSchedule(device, start, end) },
+                onRemoveBedtime = { vm.removeBedtimeSchedule(device) },
+                onBlock = {
+                    vm.selectDevice(null)
+                    vm.rejectDevice(device)
+                }
+            )
+        }
+
+        if (showVpnLogs) {
+            VpnLogDialog(
+                vpnState = state.vpnState,
+                sessions = state.vpnSessions,
+                onClear = vm::clearVpnLogs,
+                onDismiss = { showVpnLogs = false }
+            )
+        }
+
+        if (showQrShare) {
+            QrShareDialog(
+                settings = state.settings,
+                vpnConfig = state.vpnConfig,
+                onDismiss = { showQrShare = false }
+            )
+        }
+
+        if (showQrImport) {
+            QrImportDialog(
+                onPickQrImage = { qrImagePicker.launch(arrayOf("image/*")) },
+                onImportCode = vm::importQrConfig,
+                onDismiss = { showQrImport = false }
+            )
         }
     }
 }

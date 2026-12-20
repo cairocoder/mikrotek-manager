@@ -17,6 +17,9 @@ interface MikroTikClient {
     suspend fun updateLeaseComment(leaseId: String, comment: String)
 
     suspend fun addAddressListEntry(list: String, address: String, comment: String)
+    suspend fun addAddressListEntryWithTimeout(list: String, address: String, comment: String, timeout: String) {
+        addAddressListEntry(list, address, comment)
+    }
     suspend fun removeAddressListEntry(entryId: String)
 
     suspend fun addSimpleQueue(name: String, target: String, maxLimit: String, comment: String)
@@ -24,4 +27,7 @@ interface MikroTikClient {
     suspend fun resetSimpleQueueCounters(queueId: String)
 
     suspend fun setFirewallRuleDisabled(ruleId: String, disabled: Boolean)
+    suspend fun addFirewallFilterRule(chain: String, action: String, srcMacAddress: String, time: String, comment: String) {}
+    suspend fun removeFirewallFilterRule(ruleId: String) {}
+    suspend fun ensureQuotaEnforcerScheduler(name: String, interval: String, scriptSource: String) {}
 }

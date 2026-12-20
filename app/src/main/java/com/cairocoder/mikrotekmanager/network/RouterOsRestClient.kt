@@ -117,6 +117,66 @@ class RouterOsRestClient(
         Unit
     }
 
+    override suspend fun addAddressListEntryWithTimeout(list: String, address: String, comment: String, timeout: String) = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("list", list)
+            .put("address", address)
+            .put("comment", comment)
+            .put("timeout", timeout)
+            .toString()
+        request("PUT", "/ip/firewall/address-list", body)
+        Unit
+    }
+
+    override suspend fun addFirewallFilterRule(
+        chain: String,
+        action: String,
+        srcMacAddress: String,
+        time: String,
+        comment: String
+    ) = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("chain", chain)
+            .put("action", action)
+            .put("src-mac-address", srcMacAddress)
+            .put("time", time)
+            .put("comment", comment)
+            .toString()
+        request("PUT", "/ip/firewall/filter", body)
+        Unit
+    }
+
+    override suspend fun removeFirewallFilterRule(ruleId: String) = withContext(Dispatchers.IO) {
+        request("DELETE", "/ip/firewall/filter/$ruleId")
+        Unit
+    }
+
+    override suspend fun ensureQuotaEnforcerScheduler(name: String, interval: String, scriptSource: String) = withContext(Dispatchers.IO) {
+        val existingJson = runCatching { request("GET", "/system/scheduler") }.getOrDefault("[]")
+        val arr = runCatching { org.json.JSONArray(existingJson) }.getOrDefault(org.json.JSONArray())
+        var existingId = ""
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            if (obj.optString("name") == name) {
+                existingId = obj.optString(".id", "")
+                break
+            }
+        }
+        val payload = JSONObject()
+            .put("name", name)
+            .put("interval", interval)
+            .put("on-event", scriptSource)
+            .put("disabled", "false")
+            .put("comment", "Mikrotek Manager Data Quota Enforcer")
+            .toString()
+        if (existingId.isNotBlank()) {
+            request("PATCH", "/system/scheduler/$existingId", payload)
+        } else {
+            request("PUT", "/system/scheduler", payload)
+        }
+        Unit
+    }
+
     override suspend fun setFirewallRuleDisabled(ruleId: String, disabled: Boolean) = withContext(Dispatchers.IO) {
         val body = JSONObject().put("disabled", if (disabled) "true" else "false").toString()
         request("PATCH", "/ip/firewall/filter/$ruleId", body)

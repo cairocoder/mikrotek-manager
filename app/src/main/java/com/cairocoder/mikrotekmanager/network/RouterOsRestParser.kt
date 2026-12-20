@@ -66,7 +66,8 @@ object RouterOsRestParser {
                     list = o.optString("list", ""),
                     address = address,
                     comment = o.optString("comment", ""),
-                    disabled = parseBool(o, "disabled", false)
+                    disabled = parseBool(o, "disabled", false),
+                    timeout = o.optString("timeout", "")
                 )
             )
         }
@@ -111,7 +112,9 @@ object RouterOsRestParser {
                     chain = o.optString("chain", ""),
                     action = o.optString("action", ""),
                     comment = o.optString("comment", ""),
-                    disabled = parseBool(o, "disabled", false)
+                    disabled = parseBool(o, "disabled", false),
+                    srcMacAddress = o.optString("src-mac-address", "").uppercase(),
+                    time = o.optString("time", "")
                 )
             )
         }
@@ -119,8 +122,7 @@ object RouterOsRestParser {
     }
 
     private fun parseBool(obj: JSONObject, key: String, default: Boolean): Boolean {
-        if (!obj.has(key)) return default
-        val raw = obj.opt(key)
+        val raw = obj.opt(key) ?: return default
         return when (raw) {
             is Boolean -> raw
             is String -> raw.equals("true", ignoreCase = true) || raw.equals("yes", ignoreCase = true)

@@ -1,89 +1,49 @@
-# Mikrotek Manager
+# Mikrotek Manager — v1.3.0
 
-**Take full control of your home MikroTik Wi-Fi from your Android phone — 1-tap Approve/Reject for every new device, real-time speed & data usage per device, built-in OpenVPN client with 1-Tap Auto-Setup & Auto-Detect (no second VPN app needed!), and 100% private direct-to-router control.**
+A modern, bilingual (**Arabic RTL / English LTR**) Android app for managing your home **MikroTik RouterOS 7** network — device approval/blocking, live speed & data quotas, parental controls, real-time new-device alerts, and a **built-in native OpenVPN 3 (`libovpn3.so`) client** for 1-tap remote management over 4G/5G.
+
+**Latest Release:** [v1.3.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
+
+---
+
+## What's New in v1.3.0
+
+- **Live Bilingual Switch (`العربية / English`)** with automatic RTL/LTR layout switching in Setup Wizard and Settings.
+- **Unmistakable VPN ON/OFF Switch:** Vivid green `VPN ON • 10.10.20.x` vs. muted gray `VPN OFF`, amber `Connecting`, and red `Error`.
+- **Step-by-Step Connection Diagnostics & Error Codes:** Numbered progress steps for both **VPN** and **Router API** connections, mapped into plain-language bilingual error cards with actionable tips (`ERR-VPN-PERM`, `ERR-VPN-CONFIG`, `ERR-VPN-DNS`, `ERR-VPN-PORT443`, `ERR-VPN-CERT`, `ERR-VPN-AUTH`, `ERR-VPN-TUN`, `ERR-API-UNREACHABLE`, `ERR-API-TIMEOUT`, `ERR-API-AUTH`, `ERR-API-REST-OFF`).
+- **Per-Connection VPN Session Logs:** Tracks the last 10 connection attempts separately with 3 copy buttons: **Copy Error**, **Copy Connection Log**, and **Copy All**.
+- **3-Step First-Run Setup Wizard** (re-openable anytime from Settings).
+- **Real-Time New-Device Notifications** with inline **Allow / Block** notification actions (WorkManager + BroadcastReceiver).
+- **Per-Device Data Quotas** (`100 MB`, `500 MB`, `1 GB`, `2 GB`, `3 GB`, `10 GB`, `Unlimited`) + live download/upload speed + RouterOS quota enforcer scheduler + 1-tap Reset Quota.
+- **Parental Controls:** 1-tap **Pause Internet** (`1h`, `2h`, `Resume`) using native RouterOS address-list timeouts + daily **Bedtime Schedule** (`22:00 – 07:00`, overnight-safe) via RouterOS firewall filter rules.
+- **Selectable Device Type Icons** (Phone, Laptop, TV, Gaming, Smart Home, Other) with smart hostname auto-detection.
+- **QR Code Config Share & Import** (passwords excluded by default; import from QR image or config code).
+- **In-App OTA Update Checker & Installer** (checks GitHub Releases and installs via Android `FileProvider`).
+
+---
+
+## Quick Build
+
+```bash
+ANDROID_HOME=/opt/android-sdk ./gradlew test assembleRelease
+```
+
+Release signing uses environment variables (`MIKROTEK_KEYSTORE_PATH`, `MIKROTEK_KEYSTORE_PASSWORD`, `MIKROTEK_KEY_ALIAS`, `MIKROTEK_KEY_PASSWORD`). No secrets are stored in this repository.
+
+---
 
 <div dir="rtl">
 
-**ملخص سريع بالعربي:** تطبيق أندرويد مجاني ومفتوح المصدر لإدارة راوتر **MikroTik** المنزلي بسهولة. أي جهاز جديد يدخل على الواي فاي بيظهرلك في طلبات الدخول، وتقدر تعملّه **قبول** أو **رفض** بضغطة واحدة، مع متابعة سرعة واستهلاك كل جهاز بالجيجا وتحديد السرعة. الجديد في إصدار **v1.2.1**: التطبيق بقى فيه **عميل OpenVPN مدمج بالكامل** بدون الحاجة لتنزيل أي تطبيق تاني، مع **تفعيل تلقائي بضغطة واحدة** من جوه التطبيق و**اكتشاف تلقائي** لشبكة البيت أو الـ 4G/5G!
+## نبذة سريعة (بالعربية)
 
-👉 **[اقرأ دليل الاستخدام البسيط لغير التقنيين بالعربي](docs/GUIDE-AR.md)**
+تطبيق أندرويد مجاني ومفتوح المصدر لإدارة راوتر **MikroTik RouterOS 7** المنزلي بسهولة بالعربية والإنجليزية:
+
+- **موافقة وحظر الأجهزة الجديدة** بضغطة واحدة مع إشعارات فورية تحتوي على زري **قبول / رفض** مباشرة من الإشعار.
+- **VPN مدمج أصلي (OpenVPN 3)** للتحكم في الراوتر من خارج البيت على 4G/5G بمفتاح واضح (**VPN شغال / VPN مقفول**).
+- **تشخيص خطوة بخطوة وأكواد أخطاء واضحة** مع نصائح عملية وسجل منفصل لكل محاولة اتصال (نسخ الخطأ / نسخ هذه المحاولة / نسخ الكل).
+- **حصص بيانات يومية لكل جهاز** (100MB، 500MB، 1GB، 2GB، 3GB، 10GB، غير محدود) + **إيقاف مؤقت للإنترنت** (ساعة / ساعتين) + **جدول النوم اليومي**.
+- **مشاركة واستيراد الإعدادات عبر QR Code** + **تحديث تلقائي من داخل التطبيق**.
+
+اقرأ [الدليل العربي الكامل](docs/GUIDE-AR.md) للشرح بالتفصيل.
 
 </div>
-
----
-
-## Download APK
-
-[![Download Latest APK](https://img.shields.io/badge/Download-APK%20v1.2.1-2ea44f?style=for-the-badge&logo=android&logoColor=white)](https://github.com/cairocoder/mikrotek-manager/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
-
-Download the signed Android APK directly from the **[Latest Release (v1.2.1)](https://github.com/cairocoder/mikrotek-manager/releases/latest)**.
-
----
-
-## Why Mikrotek Manager?
-
-- **1-Tap Approve / Reject New Devices:** Turn on **Default Block** mode so unknown devices connecting to your Wi-Fi cannot access the internet until you tap **Approve** on your phone.
-- **Built-In OpenVPN Client (No Second App Needed!):** Powered by native OpenVPN 3 (`libovpn3.so`) right inside the app with **3 setup modes**:
-  1. **1-Tap Auto-Setup (Over Home Wi-Fi):** Automatically reads/enables MikroTik Cloud DDNS, configures OpenVPN TCP 443 + CA + encrypted PPP credentials via REST API, and saves everything inside the app — zero `.ovpn` files needed!
-  2. **Minimal Manual Setup:** Enter just Server/DDNS, Port (default `443`), TCP/UDP, Username, Password, and optional CA PEM.
-  3. **Import `.ovpn` Profile:** Pick any existing `.ovpn` profile directly from your phone.
-- **Smart Auto-Detect (Home Wi-Fi vs. 4G/5G):** Probes your home LAN (`192.168.88.1`) first. When you are away from home, it automatically starts the built-in OpenVPN tunnel and connects over `10.10.20.1` with split-tunneling so your mobile internet stays at full speed.
-- **Real-Time Speed & Total Usage Per Device:** See live download/upload speed and total GB consumed by every phone, laptop, and smart TV in your home.
-- **Per-Device Speed Limits & Friendly Names:** Rename cryptic MAC addresses into readable names, set speed caps (`2M`, `5M`, `10M`, `20M`, or custom), reset counters, or block a device instantly.
-- **100% Private & Direct-to-Router:** Communicates directly with your MikroTik router over RouterOS REST API (or Native API). Zero cloud accounts, zero telemetry, zero third-party servers.
-- **Built-in Demo Mode:** Explore the full interface before connecting a router.
-
----
-
-## Compatibility
-
-| Component | Supported Versions | Notes |
-| --- | --- | --- |
-| **RouterOS (Recommended)** | **RouterOS 7.1+** | **Tested live on RouterOS 7.25.3** on **MikroTik hEX RB750Gr3**. Works on any RouterOS 7.x device with REST API & Simple Queues (hEX, hAP ac2/ac3/ax2/ax3, RB4011, RB5009, L009, etc.). |
-| **RouterOS (Legacy)** | **RouterOS 6.45+** | Supported via **Native API (port 8728)** selectable in Settings. |
-| **Android** | **Android 8.0+ (API 26–34+)** | Full Android 14/15 `VpnService` + `FOREGROUND_SERVICE_SPECIAL_USE` support. Native `libovpn3.so` bundled for `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`. |
-
----
-
-## Quick Start Guides
-
-- 🇬🇧 **[Simple Non-Technical Guide (English)](docs/GUIDE-EN.md)**
-- 🇪🇬 **[دليل الاستخدام البسيط لغير التقنيين (بالعربي)](docs/GUIDE-AR.md)**
-- 🛠️ **[RouterOS v7 Setup Script (`scripts/mikrotik-setup-v7.rsc`)](scripts/mikrotik-setup-v7.rsc)**
-
----
-
-## Remote Access (Egypt & DPI-Restricted Networks)
-
-In countries where mobile carriers block WireGuard UDP via Deep Packet Inspection (DPI), **Mikrotek Manager v1.2.1** uses **built-in OpenVPN over TCP port 443** directly inside the app — disguising VPN traffic as standard HTTPS so it works reliably on 4G/5G without installing any second VPN app.
-
----
-
-## Building From Source
-
-```bash
-git clone https://github.com/cairocoder/mikrotek-manager.git
-cd mikrotek-manager
-
-# Run unit tests
-./gradlew test
-
-# Build debug APK
-./gradlew assembleDebug
-```
-
-To build a signed release APK, provide your keystore via environment variables:
-```bash
-export KEYSTORE_FILE=/path/to/your-keystore.jks
-export KEYSTORE_PASSWORD=your_store_password
-export KEY_ALIAS=your_key_alias
-export KEY_PASSWORD=your_key_password
-./gradlew assembleRelease
-```
-
----
-
-## License
-
-MIT License — see [`LICENSE`](LICENSE). Created by **Said Abdul Aziem ([CairoCoder](https://cairocoder.com))**.

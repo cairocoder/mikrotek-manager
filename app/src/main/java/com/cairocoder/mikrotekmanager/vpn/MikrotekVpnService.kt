@@ -45,7 +45,7 @@ class MikrotekVpnService : VpnService() {
                 nativeLoaded = true
                 true
             }.getOrElse { err ->
-                VpnEngineManager.updateError("تعذر تحميل مكتبة OpenVPN الأصلية: ${err.message}")
+                VpnEngineManager.updateError("Native OpenVPN library error: ${err.message}", "TUN_SETUP_FAILED")
                 false
             }
         }
@@ -70,12 +70,12 @@ class MikrotekVpnService : VpnService() {
                 serverLabel = intent.getStringExtra(EXTRA_SERVER_LABEL).orEmpty()
 
                 if (profile.isBlank()) {
-                    VpnEngineManager.updateError("إعدادات VPN فارغة")
+                    VpnEngineManager.updateError("Empty OpenVPN profile", "CONFIG_ERROR")
                     stopSelf()
                     return START_NOT_STICKY
                 }
 
-                startForegroundCompat("جاري الاتصال بالـ VPN...", serverLabel)
+                startForegroundCompat("VPN Connecting...", serverLabel)
                 startConnection(profile, username, password)
                 return START_STICKY
             }
@@ -110,7 +110,7 @@ class MikrotekVpnService : VpnService() {
                 runner.runSession()
             } catch (t: Throwable) {
                 if (!stopping.get()) {
-                    VpnEngineManager.updateError("خطأ في محرك OpenVPN: ${t.message ?: t.javaClass.simpleName}")
+                    VpnEngineManager.updateError(t.message ?: t.javaClass.simpleName, "TRANSPORT_ERROR")
                 }
             } finally {
                 if (!stopping.get() && VpnEngineManager.state.value != VpnConnectionState.ERROR) {
@@ -144,7 +144,8 @@ class MikrotekVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        VpnEngineManager.appendLog("تم إلغاء صلاحية VPN من النظام")
+        VpnEngineManager.appendLog("VPN permission revoked by system")
+        VpnEngineManager.recordPermissionDenied()
         stopConnection()
         super.onRevoke()
     }
@@ -179,10 +180,10 @@ class MikrotekVpnService : VpnService() {
             val manager = getSystemService(NotificationManager::class.java) ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "اتصال VPN المدمج",
+                "Built-in VPN",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "حالة اتصال OpenVPN المدمج في Mikrotek Manager"
+                description = "Mikrotek Manager built-in OpenVPN status"
                 setShowBadge(false)
             }
             manager.createNotificationChannel(channel)
@@ -213,7 +214,7 @@ class MikrotekVpnService : VpnService() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
-            .addAction(0, "قطع الاتصال", stopIntent)
+            .addAction(0, "Disconnect / قطع", stopIntent)
             .build()
     }
 
@@ -234,6 +235,7 @@ class MikrotekVpnService : VpnService() {
         private var tunPfd: ParcelFileDescriptor? = null
 
         fun runSession() {
+            VpnEngineManager.updateStep(0)
             val config = ClientAPI_Config().apply {
                 content = profileContent
                 tunPersist = true
@@ -247,7 +249,7 @@ class MikrotekVpnService : VpnService() {
 
             val eval = eval_config(config)
             if (eval.error) {
-                VpnEngineManager.updateError("خطأ في ملف إعدادات OpenVPN: ${eval.message}")
+                VpnEngineManager.updateError("Config parse error: ${eval.message}", "CONFIG_ERROR")
                 return
             }
 
@@ -259,14 +261,16 @@ class MikrotekVpnService : VpnService() {
                 }
                 val credStatus = provide_creds(creds)
                 if (credStatus.error) {
-                    VpnEngineManager.updateError("خطأ في بيانات الدخول: ${credStatus.message}")
+                    VpnEngineManager.updateError("Credentials error: ${credStatus.message}", "AUTH_FAILED")
                     return
                 }
             }
 
+            VpnEngineManager.updateStep(1)
             val status = connect()
             if (status.error && !service.stopping.get()) {
-                VpnEngineManager.updateError("فشل الاتصال بالـ VPN: ${status.message.ifBlank { status.status }}")
+                val raw = status.message.ifBlank { status.status }
+                VpnEngineManager.updateError(raw, status.status)
             }
             closeTun()
         }
@@ -282,74 +286,41 @@ class MikrotekVpnService : VpnService() {
         }
 
         override fun tun_builder_set_layer(layer: Int): Boolean = layer == 3
-
-        override fun tun_builder_set_remote_address(address: String, ipv6: Boolean): Boolean {
-            return true
-        }
-
+        override fun tun_builder_set_remote_address(address: String, ipv6: Boolean): Boolean = true
         override fun tun_builder_set_mtu(mtu: Int): Boolean {
             if (mtu in 576..9000) tunMtu = mtu
             return true
         }
-
         override fun tun_builder_set_session_name(name: String): Boolean {
             if (name.isNotBlank()) sessionName = name
             return true
         }
-
-        override fun tun_builder_add_address(
-            address: String,
-            prefixLength: Int,
-            gateway: String?,
-            ipv6: Boolean,
-            net30: Boolean
-        ): Boolean {
+        override fun tun_builder_add_address(address: String, prefixLength: Int, gateway: String?, ipv6: Boolean, net30: Boolean): Boolean {
             if (!ipv6) {
                 addresses += address to prefixLength
                 VpnEngineManager.updateAssignedIp(address)
             }
             return true
         }
-
-        override fun tun_builder_add_route(
-            address: String,
-            prefixLength: Int,
-            metric: Int,
-            ipv6: Boolean
-        ): Boolean {
+        override fun tun_builder_add_route(address: String, prefixLength: Int, metric: Int, ipv6: Boolean): Boolean {
             if (address == "remote_host" || ipv6) return true
             routes += address to prefixLength
             return true
         }
-
-        override fun tun_builder_exclude_route(
-            address: String,
-            prefixLength: Int,
-            metric: Int,
-            ipv6: Boolean
-        ): Boolean {
-            if (!ipv6) {
-                excludedRoutes += address to prefixLength
-            }
+        override fun tun_builder_exclude_route(address: String, prefixLength: Int, metric: Int, ipv6: Boolean): Boolean {
+            if (!ipv6) excludedRoutes += address to prefixLength
             return true
         }
-
         override fun tun_builder_add_dns_server(address: String, ipv6: Boolean): Boolean {
-            if (!ipv6 && address.isNotBlank()) {
-                dnsServers += address
-            }
+            if (!ipv6 && address.isNotBlank()) dnsServers += address
             return true
         }
-
         override fun tun_builder_add_search_domain(domain: String): Boolean {
             if (domain.isNotBlank()) searchDomain = domain
             return true
         }
-
         override fun tun_builder_reroute_gw(ipv4: Boolean, ipv6: Boolean, flags: Long): Boolean {
-            if (ipv4) {
-                routes += "0.0.0.0" to 0
-            }
+            if (ipv4) routes += "0.0.0.0" to 0
             return true
         }
 
@@ -359,31 +330,16 @@ class MikrotekVpnService : VpnService() {
                 .setSession(sessionName)
                 .setMtu(tunMtu)
 
-            for ((ip, prefix) in addresses) {
-                runCatching { builder.addAddress(ip, prefix) }
-            }
-
-            for ((net, prefix) in routes) {
-                runCatching { builder.addRoute(net, prefix) }
-            }
-
+            for ((ip, prefix) in addresses) runCatching { builder.addAddress(ip, prefix) }
+            for ((net, prefix) in routes) runCatching { builder.addRoute(net, prefix) }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 for ((net, prefix) in excludedRoutes) {
-                    runCatching {
-                        builder.excludeRoute(IpPrefix(InetAddress.getByName(net), prefix))
-                    }
+                    runCatching { builder.excludeRoute(IpPrefix(InetAddress.getByName(net), prefix)) }
                 }
             }
-
-            for (dns in dnsServers) {
-                runCatching { builder.addDnsServer(dns) }
-            }
-
+            for (dns in dnsServers) runCatching { builder.addDnsServer(dns) }
             searchDomain?.let { runCatching { builder.addSearchDomain(it) } }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                builder.setMetered(false)
-            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
             builder.setUnderlyingNetworks(null)
 
             val pfd = builder.establish() ?: return -1
@@ -391,17 +347,12 @@ class MikrotekVpnService : VpnService() {
             return pfd.detachFd()
         }
 
-        override fun socket_protect(socket: Int, remote: String?, ipv6: Boolean): Boolean {
-            return service.protect(socket)
-        }
-
+        override fun socket_protect(socket: Int, remote: String?, ipv6: Boolean): Boolean = service.protect(socket)
         override fun pause_on_connection_timeout(): Boolean = false
 
         override fun log(arg0: ClientAPI_LogInfo?) {
             val text = arg0?.text?.trimEnd() ?: return
-            if (text.isNotBlank()) {
-                VpnEngineManager.appendLog(text)
-            }
+            if (text.isNotBlank()) VpnEngineManager.appendLog(text)
         }
 
         override fun event(event: ClientAPI_Event?) {
@@ -410,31 +361,33 @@ class MikrotekVpnService : VpnService() {
             VpnEngineManager.appendLog("EVENT $name${if (info.isNotBlank()) ": $info" else ""}")
 
             when (name) {
-                "RESOLVE", "WAIT", "CONNECTING", "GET_CONFIG", "ASSIGN_IP", "RECONNECTING" -> {
+                "RESOLVE", "WAIT", "CONNECTING", "RECONNECTING" -> {
                     VpnEngineManager.updateState(VpnConnectionState.CONNECTING)
-                    service.updateNotification("جاري الاتصال بالـ VPN...", service.serverLabel)
+                    VpnEngineManager.updateStep(1)
+                    service.updateNotification("VPN Connecting...", service.serverLabel)
+                }
+                "GET_CONFIG", "AUTH" -> {
+                    VpnEngineManager.updateState(VpnConnectionState.CONNECTING)
+                    VpnEngineManager.updateStep(2)
+                }
+                "ASSIGN_IP", "ADD_ROUTES" -> {
+                    VpnEngineManager.updateState(VpnConnectionState.CONNECTING)
+                    VpnEngineManager.updateStep(3)
                 }
                 "CONNECTED" -> {
                     VpnEngineManager.updateState(VpnConnectionState.CONNECTED)
                     val ip = VpnEngineManager.assignedIp.value
                     val detail = if (!ip.isNullOrBlank()) "${service.serverLabel} ($ip)" else service.serverLabel
-                    service.updateNotification("VPN متصل — Mikrotek Manager", detail)
+                    service.updateNotification("VPN ON — Mikrotek Manager", detail)
                 }
                 "DISCONNECTED" -> {
                     if (!service.stopping.get() && VpnEngineManager.state.value != VpnConnectionState.ERROR) {
                         VpnEngineManager.updateState(VpnConnectionState.DISCONNECTED)
                     }
                 }
-                "AUTH_FAILED" -> {
-                    VpnEngineManager.updateError("فشل تسجيل الدخول للـ VPN — تأكد من اسم المستخدم وكلمة المرور")
-                }
-                "CERT_VERIFY_FAIL" -> {
-                    VpnEngineManager.updateError("فشل التحقق من شهادة الأمان (CA) للسيرفر")
-                }
-                "CONNECTION_TIMEOUT", "TRANSPORT_ERROR", "CLIENT_HALT", "TUN_SETUP_FAILED" -> {
+                "AUTH_FAILED", "CERT_VERIFY_FAIL", "CONNECTION_TIMEOUT", "TRANSPORT_ERROR", "CLIENT_HALT", "TUN_SETUP_FAILED", "RESOLVE_ERROR" -> {
                     if (!service.stopping.get()) {
-                        val suffix = if (info.isNotBlank()) " ($info)" else ""
-                        VpnEngineManager.updateError("تعذر الاتصال بسيرفر VPN$suffix — تأكد من فتح بورت TCP 443 على راوتر الإنترنت")
+                        VpnEngineManager.updateError(info.ifBlank { name }, name)
                     }
                 }
             }

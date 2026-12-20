@@ -1,6 +1,9 @@
 package com.cairocoder.mikrotekmanager.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,18 +23,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -47,6 +47,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -61,20 +62,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.clickable
-import android.widget.Toast
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.material.icons.filled.ContentCopy
+import com.cairocoder.mikrotekmanager.util.LocalAppStrings
 import com.cairocoder.mikrotekmanager.vpn.OvpnProfileBuilder
 import com.cairocoder.mikrotekmanager.vpn.VpnConfig
+import com.cairocoder.mikrotekmanager.vpn.VpnConnectionSession
 import com.cairocoder.mikrotekmanager.vpn.VpnConnectionState
+import com.cairocoder.mikrotekmanager.vpn.VpnSessionFormatter
 import com.cairocoder.mikrotekmanager.vpn.VpnSetupMode
 
 @Composable
@@ -86,26 +87,36 @@ fun VpnStatusBar(
     onOpenLogs: () -> Unit,
     onOpenVpnSettings: () -> Unit
 ) {
-    val dotColor = when (vpnState) {
+    val strings = LocalAppStrings.current
+    val isOn = vpnState == VpnConnectionState.CONNECTED || vpnState == VpnConnectionState.CONNECTING
+
+    val accentColor = when (vpnState) {
         VpnConnectionState.CONNECTED -> Emerald
         VpnConnectionState.CONNECTING -> AmberWarn
         VpnConnectionState.ERROR -> RoseRed
         VpnConnectionState.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+    val containerBg = when (vpnState) {
+        VpnConnectionState.CONNECTED -> Emerald.copy(alpha = 0.18f)
+        VpnConnectionState.CONNECTING -> AmberWarn.copy(alpha = 0.16f)
+        VpnConnectionState.ERROR -> RoseRed.copy(alpha = 0.15f)
+        VpnConnectionState.DISCONNECTED -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+    }
+
     val statusText = when (vpnState) {
-        VpnConnectionState.CONNECTED -> if (!assignedIp.isNullOrBlank()) "VPN متصل • $assignedIp" else "VPN متصل"
-        VpnConnectionState.CONNECTING -> "جاري الاتصال بالـ VPN..."
-        VpnConnectionState.ERROR -> "خطأ في VPN"
-        VpnConnectionState.DISCONNECTED -> if (vpnConfig.isConfigured) "VPN غير متصل" else "VPN غير مُعد"
+        VpnConnectionState.CONNECTED -> if (!assignedIp.isNullOrBlank()) "${strings.vpnOn} • $assignedIp" else strings.vpnOn
+        VpnConnectionState.CONNECTING -> strings.vpnConnecting
+        VpnConnectionState.ERROR -> strings.vpnError
+        VpnConnectionState.DISCONNECTED -> if (vpnConfig.isConfigured) strings.vpnOff else strings.vpnNotConfigured
     }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        shape = RoundedCornerShape(16.dp),
+        color = containerBg
     ) {
         Row(
             modifier = Modifier
@@ -114,105 +125,108 @@ fun VpnStatusBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            AssistChip(
-                onClick = {
-                    if (vpnConfig.isConfigured) onToggleVpn() else onOpenVpnSettings()
-                },
-                label = {
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable {
+                        if (vpnConfig.isConfigured) onToggleVpn() else onOpenVpnSettings()
+                    }
+            ) {
+                Switch(
+                    checked = isOn,
+                    onCheckedChange = {
+                        if (vpnConfig.isConfigured) onToggleVpn() else onOpenVpnSettings()
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = if (vpnState == VpnConnectionState.CONNECTED) Emerald else AmberWarn,
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
                     )
-                },
-                leadingIcon = {
-                    if (vpnState == VpnConnectionState.CONNECTING) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = AmberWarn
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
-                        )
-                    }
-                },
-                colors = AssistChipDefaults.assistChipColors(
-                    containerColor = dotColor.copy(alpha = 0.14f),
-                    labelColor = if (vpnState == VpnConnectionState.DISCONNECTED) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        dotColor
-                    }
                 )
-            )
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onOpenLogs) {
-                    Icon(
-                        Icons.Default.Description,
-                        contentDescription = "سجل اتصال VPN",
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("سجل VPN", style = MaterialTheme.typography.labelMedium)
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (vpnState == VpnConnectionState.CONNECTING) {
+                            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp, color = AmberWarn)
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor)
+                            )
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (vpnState == VpnConnectionState.DISCONNECTED) MaterialTheme.colorScheme.onSurface else accentColor
+                        )
+                    }
                 }
+            }
+
+            TextButton(onClick = onOpenLogs) {
+                Icon(Icons.Default.Description, contentDescription = strings.vpnLog, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(strings.vpnLog, style = MaterialTheme.typography.labelMedium)
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VpnLogDialog(
     vpnState: VpnConnectionState,
-    lastError: String?,
-    logs: List<String>,
+    sessions: List<VpnConnectionSession>,
     onClear: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    var copied by remember(logs) { mutableStateOf(false) }
+    var selectedIndex by remember(sessions.size) { mutableIntStateOf(0) }
+    val selectedSession = sessions.getOrNull(selectedIndex) ?: sessions.firstOrNull()
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("سجل اتصال VPN (OpenVPN)", fontWeight = FontWeight.Bold)
-            }
+            Text(strings.vpnLogTitle, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "الحالة الحالية: ${vpnState.labelAr}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (!lastError.isNullOrBlank()) {
-                    Surface(
-                        color = RoseRed.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(10.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (sessions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = lastError,
-                            modifier = Modifier.padding(10.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = RoseRed
-                        )
+                        sessions.forEachIndexed { idx, session ->
+                            val label = if (idx == 0) "#${session.id} (${strings.latestSession})" else "#${session.id}"
+                            FilterChip(
+                                selected = idx == selectedIndex,
+                                onClick = { selectedIndex = idx },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
                     }
                 }
+
+                selectedSession?.let { session ->
+                    ConnectionStepTracker(steps = session.steps, language = strings.language)
+                    session.friendlyError?.let { err ->
+                        FriendlyErrorCard(error = err, language = strings.language)
+                    }
+                }
+
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 140.dp, max = 300.dp),
+                        .heightIn(min = 120.dp, max = 240.dp),
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
@@ -222,14 +236,15 @@ fun VpnLogDialog(
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (logs.isEmpty()) {
+                        val lines = selectedSession?.lines.orEmpty()
+                        if (lines.isEmpty()) {
                             Text(
-                                text = "لا توجد سجلات بعد — اضغط على زر VPN للاتصال.",
+                                text = strings.noLogsYet,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
-                            logs.forEach { line ->
+                            lines.forEach { line ->
                                 LtrText(
                                     text = line,
                                     style = MaterialTheme.typography.labelSmall,
@@ -239,44 +254,64 @@ fun VpnLogDialog(
                         }
                     }
                 }
+
+                // 3 Clear Copy Actions: Copy Error / Copy Connection Log / Copy All
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        enabled = selectedSession?.friendlyError != null,
+                        onClick = {
+                            selectedSession?.let {
+                                val text = VpnSessionFormatter.formatErrorForCopy(it, strings.language)
+                                clipboard.setText(AnnotatedString(text))
+                                Toast.makeText(context, strings.copiedFeedback, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.copyError, style = MaterialTheme.typography.labelSmall)
+                    }
+
+                    OutlinedButton(
+                        enabled = selectedSession != null,
+                        onClick = {
+                            selectedSession?.let {
+                                val text = VpnSessionFormatter.formatSessionForCopy(it, strings.language)
+                                clipboard.setText(AnnotatedString(text))
+                                Toast.makeText(context, strings.copiedFeedback, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.copyConnectionLog, style = MaterialTheme.typography.labelSmall)
+                    }
+
+                    OutlinedButton(
+                        enabled = sessions.isNotEmpty(),
+                        onClick = {
+                            val text = VpnSessionFormatter.formatAllSessionsForCopy(sessions, strings.language)
+                            clipboard.setText(AnnotatedString(text))
+                            Toast.makeText(context, strings.copiedFeedback, Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.copyAll, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
             }
         },
         confirmButton = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
-                    enabled = logs.isNotEmpty(),
-                    onClick = {
-                        val logsText = buildString {
-                            append("Mikrotek Manager — VPN Log (")
-                            append(vpnState.labelAr)
-                            append(")\n")
-                            if (!lastError.isNullOrBlank()) {
-                                append("Error: ")
-                                append(lastError)
-                                append("\n")
-                            }
-                            append(logs.joinToString("\n"))
-                        }
-                        clipboard.setText(AnnotatedString(logsText))
-                        copied = true
-                        Toast.makeText(context, "تم نسخ السجل", Toast.LENGTH_SHORT).show()
-                    }
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (copied) "تم النسخ ✓" else "نسخ السجل", fontWeight = FontWeight.Bold)
+            Row {
+                if (sessions.isNotEmpty()) {
+                    TextButton(onClick = onClear) { Text(strings.clearLog) }
                 }
-                if (logs.isNotEmpty()) {
-                    TextButton(onClick = {
-                        copied = false
-                        onClear()
-                    }) {
-                        Text("مسح السجل")
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("إغلاق")
-                }
+                TextButton(onClick = onDismiss) { Text(strings.close) }
             }
         }
     )
@@ -295,6 +330,7 @@ fun VpnSettingsCard(
     onClearVpn: () -> Unit,
     onOpenLogs: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val cfg = state.vpnConfig
     var selectedTab by remember(cfg.setupMode) {
         mutableIntStateOf(
@@ -306,7 +342,6 @@ fun VpnSettingsCard(
         )
     }
 
-    // Manual form fields
     var manualHost by remember(cfg.serverHost) { mutableStateOf(cfg.serverHost) }
     var manualPort by remember(cfg.serverPort) { mutableStateOf(cfg.serverPort.toString()) }
     var manualProto by remember(cfg.protocol) { mutableStateOf(cfg.protocol.ifBlank { "tcp" }) }
@@ -316,11 +351,9 @@ fun VpnSettingsCard(
     var showManualPass by remember { mutableStateOf(false) }
     var showCaSection by remember { mutableStateOf(false) }
 
-    // Import credentials fields
     var importUser by remember(cfg.username) { mutableStateOf(cfg.username) }
     var importPass by remember(cfg.password) { mutableStateOf(cfg.password) }
     var showImportPass by remember { mutableStateOf(false) }
-
     var showSetupOptions by remember { mutableStateOf(false) }
 
     val parsedSummary = remember(cfg.profileContent) {
@@ -344,133 +377,89 @@ fun VpnSettingsCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.VpnKey, contentDescription = null, tint = SkyBlue)
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        "VPN مدمج (OpenVPN)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text(strings.vpnBuiltInTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
                 TextButton(onClick = onOpenLogs) {
-                    Text("السجل", style = MaterialTheme.typography.labelMedium)
+                    Text(strings.vpnLog, style = MaterialTheme.typography.labelMedium)
                 }
             }
 
-            Text(
-                "اتصل براوتر البيت من أي شبكة 4G/5G مباشرة من داخل التطبيق بدون الحاجة لتثبيت OpenVPN Connect.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text(strings.vpnBuiltInDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-            // Active Profile Summary Banner (when configured)
+            // Live Step Progress & Friendly Error when connecting or failed
+            if (state.vpnState == VpnConnectionState.CONNECTING || state.vpnState == VpnConnectionState.ERROR) {
+                ConnectionStepTracker(steps = state.vpnSteps, language = state.language)
+            }
+            state.vpnFriendlyError?.let { err ->
+                FriendlyErrorCard(error = err, language = state.language)
+            }
+
             if (cfg.isConfigured) {
+                val isOn = state.vpnState == VpnConnectionState.CONNECTED || state.vpnState == VpnConnectionState.CONNECTING
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    color = Emerald.copy(alpha = 0.12f)
+                    color = if (state.vpnState == VpnConnectionState.CONNECTED) Emerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "مُفعّل (${cfg.setupMode.labelAr})",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Emerald,
-                                fontWeight = FontWeight.Bold
-                            )
-                            IconButton(onClick = onClearVpn, modifier = Modifier.size(28.dp)) {
-                                Icon(
-                                    Icons.Default.DeleteOutline,
-                                    contentDescription = "مسح إعدادات VPN",
-                                    tint = RoseRed,
-                                    modifier = Modifier.size(18.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (state.vpnState == VpnConnectionState.CONNECTED) strings.vpnOn else strings.vpnOff,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (state.vpnState == VpnConnectionState.CONNECTED) Emerald else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                LtrText(
+                                    text = "${cfg.serverHost}:${cfg.serverPort} (${cfg.protocol.uppercase()})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    monospace = true
                                 )
                             }
-                        }
-                        LtrText(
-                            text = "${cfg.serverHost}:${cfg.serverPort} (${cfg.protocol.uppercase()})",
-                            style = MaterialTheme.typography.bodySmall,
-                            monospace = true
-                        )
-                        if (cfg.username.isNotBlank()) {
-                            LtrText(
-                                text = "User: ${cfg.username}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                monospace = true
+                            Switch(
+                                checked = isOn,
+                                onCheckedChange = { onToggleVpn() },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = if (state.vpnState == VpnConnectionState.CONNECTED) Emerald else AmberWarn
+                                )
                             )
+                            IconButton(onClick = onClearVpn, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = RoseRed, modifier = Modifier.size(18.dp))
+                            }
                         }
                         if (cfg.wanIpHint.isNotBlank()) {
                             Text(
-                                text = "تلميح راوتر الإنترنت (فودافون/WE): افتح Port Forward لبورت TCP 443 -> ${cfg.wanIpHint}",
+                                text = "Port Forward: TCP 443 -> ${cfg.wanIpHint}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AmberWarn
                             )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = onToggleVpn,
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (state.vpnState == VpnConnectionState.CONNECTED || state.vpnState == VpnConnectionState.CONNECTING) {
-                                        RoseRed
-                                    } else {
-                                        Emerald
-                                    },
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    when (state.vpnState) {
-                                        VpnConnectionState.CONNECTED -> "قطع اتصال VPN"
-                                        VpnConnectionState.CONNECTING -> "إلغاء الاتصال"
-                                        else -> "تشغيل VPN الآن"
-                                    }
-                                )
-                            }
                         }
                     }
                 }
             }
 
-            // Auto-Detect Toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "اتصال تلقائي خارج البيت (Auto-Detect)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "يستخدم Wi-Fi البيت تلقائيًا، ويشغّل الـ VPN المدمج تلقائيًا على الـ 4G/5G",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text(strings.vpnAutoConnectTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text(strings.vpnAutoConnectDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(
-                    checked = cfg.autoConnectOnRemote,
-                    onCheckedChange = onToggleAutoConnect
-                )
+                Switch(checked = cfg.autoConnectOnRemote, onCheckedChange = onToggleAutoConnect)
             }
 
             HorizontalDivider()
 
-            // Once VPN is configured, keep setup options collapsed to keep Settings short
             if (cfg.isConfigured) {
                 Row(
                     modifier = Modifier
@@ -480,64 +469,27 @@ fun VpnSettingsCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        "تغيير إعدادات الـ VPN (خيارات إعداد أخرى)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Icon(
-                        if (showSetupOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null
-                    )
+                    Text(strings.vpnChangeOptions, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Icon(if (showSetupOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
                 }
             }
 
-            val showSetupSection = !cfg.isConfigured || showSetupOptions
+            if (!cfg.isConfigured || showSetupOptions) {
+                TabRow(selectedTabIndex = selectedTab) {
+                    Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(strings.vpnTabAuto, style = MaterialTheme.typography.labelMedium) })
+                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(strings.vpnTabManual, style = MaterialTheme.typography.labelMedium) })
+                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(strings.vpnTabImport, style = MaterialTheme.typography.labelMedium) })
+                }
 
-            // 3 Clean Selectable Tabs: Auto-Setup / Manual / Import .ovpn
-            if (showSetupSection) {
-            TabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("إعداد تلقائي", style = MaterialTheme.typography.labelMedium) }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("إدخال يدوي", style = MaterialTheme.typography.labelMedium) }
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    text = { Text("استيراد .ovpn", style = MaterialTheme.typography.labelMedium) }
-                )
-            }
-
-            when (selectedTab) {
-                // TAB 1: 1-Tap In-App Auto-Setup via REST API
-                0 -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            "وأنت متصل بـ Wi-Fi البيت، ضغطة واحدة تفعّل MikroTik Cloud DDNS وسيرفر OpenVPN على بورت TCP 443 وتنشئ حساب VPN مشفّر وتحفظ الإعدادات داخل التطبيق بدون أي ملف .ovpn.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
+                when (selectedTab) {
+                    0 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(strings.vpnAutoSetupDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (state.isProvisioningVpn) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                Text(
-                                    text = state.vpnProvisionProgress ?: "جاري الإعداد التلقائي...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text(state.vpnProvisionProgress ?: "...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                             }
                         }
-
                         Button(
                             onClick = onRunAutoSetup,
                             enabled = !state.isProvisioningVpn && !state.settings.demoMode,
@@ -547,204 +499,116 @@ fun VpnSettingsCard(
                         ) {
                             Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("تفعيل الدخول عن بُعد (VPN) تلقائيًا")
+                            Text(strings.vpnAutoSetupBtn)
                         }
                     }
-                }
 
-                // TAB 2: Minimal Manual Setup
-                1 -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    1 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = manualHost,
                             onValueChange = { manualHost = it },
-                            label = { Text("عنوان السيرفر أو DDNS") },
+                            label = { Text(if (strings.isArabic) "عنوان السيرفر أو DDNS" else "Server Host / DDNS") },
                             placeholder = { LtrText("xxx.sn.mynetname.net") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
                                 value = manualPort,
                                 onValueChange = { manualPort = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("البورت") },
+                                label = { Text(if (strings.isArabic) "البورت" else "Port") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.weight(1f)
                             )
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilterChip(
-                                    selected = manualProto.lowercase() != "udp",
-                                    onClick = { manualProto = "tcp" },
-                                    label = { Text("TCP") }
-                                )
-                                FilterChip(
-                                    selected = manualProto.lowercase() == "udp",
-                                    onClick = { manualProto = "udp" },
-                                    label = { Text("UDP") }
-                                )
+                                FilterChip(selected = manualProto.lowercase() != "udp", onClick = { manualProto = "tcp" }, label = { Text("TCP") })
+                                FilterChip(selected = manualProto.lowercase() == "udp", onClick = { manualProto = "udp" }, label = { Text("UDP") })
                             }
                         }
-
                         OutlinedTextField(
                             value = manualUser,
                             onValueChange = { manualUser = it },
-                            label = { Text("اسم مستخدم VPN") },
+                            label = { Text(if (strings.isArabic) "اسم مستخدم VPN" else "VPN Username") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-
                         OutlinedTextField(
                             value = manualPass,
                             onValueChange = { manualPass = it },
-                            label = { Text("كلمة مرور VPN") },
+                            label = { Text(if (strings.isArabic) "كلمة مرور VPN" else "VPN Password") },
                             singleLine = true,
                             visualTransformation = if (showManualPass) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 IconButton(onClick = { showManualPass = !showManualPass }) {
-                                    Icon(
-                                        if (showManualPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = "إظهار/إخفاء"
-                                    )
+                                    Icon(if (showManualPass) Icons.Default.VisibilityOff else Icons.Default.Visibility, contentDescription = null)
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
-
-                        // Optional Collapsible CA PEM
-                        TextButton(
-                            onClick = { showCaSection = !showCaSection },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                if (showCaSection) "إخفاء شهادة CA (اختياري)" else "إضافة شهادة CA PEM (اختياري)",
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                if (showCaSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        TextButton(onClick = { showCaSection = !showCaSection }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (strings.isArabic) "شهادة CA PEM (اختياري)" else "CA Certificate PEM (Optional)", style = MaterialTheme.typography.labelMedium)
+                            Icon(if (showCaSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
-
                         if (showCaSection) {
                             OutlinedTextField(
                                 value = manualCa,
                                 onValueChange = { manualCa = it },
-                                label = { Text("شهادة CA (PEM)") },
-                                placeholder = { LtrText("-----BEGIN CERTIFICATE-----") },
+                                label = { Text("CA PEM") },
                                 minLines = 3,
                                 maxLines = 5,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
-
                         Button(
-                            onClick = {
-                                onSaveManualVpn(
-                                    manualHost,
-                                    manualPort.toIntOrNull() ?: 443,
-                                    manualProto,
-                                    manualUser,
-                                    manualPass,
-                                    manualCa
-                                )
-                            },
+                            onClick = { onSaveManualVpn(manualHost, manualPort.toIntOrNull() ?: 443, manualProto, manualUser, manualPass, manualCa) },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("حفظ إعدادات VPN اليدوية")
+                            Text(strings.save)
                         }
                     }
-                }
 
-                // TAB 3: Import .ovpn Profile
-                2 -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            onClick = onPickOvpnFile,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
+                    2 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = onPickOvpnFile, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                             Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(if (cfg.profileName.isNotBlank() && cfg.setupMode == VpnSetupMode.IMPORT_OVPN) "استبدال ملف .ovpn" else "اختيار ملف .ovpn من الهاتف")
+                            Text(if (strings.isArabic) "اختيار ملف .ovpn من الهاتف" else "Pick .ovpn Profile")
                         }
-
                         if (parsedSummary != null && cfg.setupMode == VpnSetupMode.IMPORT_OVPN) {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "الملف: ${cfg.profileName}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    LtrText(
-                                        text = "${parsedSummary.remoteHost}:${parsedSummary.remotePort} (${parsedSummary.protocol.uppercase()})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        monospace = true
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            append(if (parsedSummary.hasInlineCa) "CA ✓  " else "CA ✗  ")
-                                            append(if (parsedSummary.hasInlineCert && parsedSummary.hasInlineKey) "شهادة عميل ✓" else "دخول بالمستخدم وكلمة المرور")
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                            Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(cfg.profileName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    LtrText("${parsedSummary.remoteHost}:${parsedSummary.remotePort} (${parsedSummary.protocol.uppercase()})", style = MaterialTheme.typography.bodySmall, monospace = true)
                                 }
                             }
                         }
-
                         OutlinedTextField(
                             value = importUser,
                             onValueChange = { importUser = it },
-                            label = { Text("اسم مستخدم VPN") },
+                            label = { Text(if (strings.isArabic) "اسم مستخدم VPN" else "VPN Username") },
                             placeholder = { LtrText("vpn_user") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-
                         OutlinedTextField(
                             value = importPass,
                             onValueChange = { importPass = it },
-                            label = { Text("كلمة مرور VPN") },
+                            label = { Text(if (strings.isArabic) "كلمة مرور VPN" else "VPN Password") },
                             singleLine = true,
                             visualTransformation = if (showImportPass) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 IconButton(onClick = { showImportPass = !showImportPass }) {
-                                    Icon(
-                                        if (showImportPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = "إظهار/إخفاء"
-                                    )
+                                    Icon(if (showImportPass) Icons.Default.VisibilityOff else Icons.Default.Visibility, contentDescription = null)
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
-
-                        Button(
-                            onClick = { onUpdateCredentials(importUser, importPass) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("حفظ بيانات الدخول")
+                        Button(onClick = { onUpdateCredentials(importUser, importPass) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                            Text(strings.save)
                         }
                     }
                 }
-            }
             }
         }
     }

@@ -1,9 +1,7 @@
 package com.cairocoder.mikrotekmanager.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -24,33 +22,34 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.NetworkCheck
-import androidx.compose.material.icons.filled.Router
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -71,129 +70,57 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.cairocoder.mikrotekmanager.BuildConfig
 import com.cairocoder.mikrotekmanager.model.ConnectionMode
-import com.cairocoder.mikrotekmanager.model.DeviceSortOption
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RefreshInterval
 import com.cairocoder.mikrotekmanager.model.RouterProtocol
 import com.cairocoder.mikrotekmanager.model.RouterSettings
+import com.cairocoder.mikrotekmanager.util.AppLanguage
 import com.cairocoder.mikrotekmanager.util.Formatters
-
-@Composable
-fun ErrorBanner(message: String, onRetry: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "تعذر الاتصال بالراوتر",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onErrorContainer
-                )
-                Text(
-                    message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer
-                )
-            }
-            OutlinedButton(onClick = onRetry) {
-                Text("إعادة")
-            }
-        }
-    }
-}
+import com.cairocoder.mikrotekmanager.util.LocalAppStrings
 
 @Composable
 fun PendingScreen(
     state: MainUiState,
     onApprove: (NetworkDevice) -> Unit,
     onReject: (NetworkDevice) -> Unit,
-    onRefresh: () -> Unit
+    onSwitchTab: (Int) -> Unit
 ) {
-    val pending = state.pendingDevices
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (state.errorMessage != null) {
-            ErrorBanner(state.errorMessage, onRetry = onRefresh)
-        }
-
-        if (pending.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Shield,
-                        contentDescription = null,
-                        tint = Emerald,
-                        modifier = Modifier.size(56.dp)
-                    )
-                    Text(
-                        text = "لا توجد طلبات جديدة حاليًا",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "أي جهاز جديد يحاول الاتصال بالشبكة سيظهر هنا فورًا لتضغط قبول أو رفض.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+    val strings = LocalAppStrings.current
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SummaryStatCard(strings.tabRequests, state.pendingDevices.size.toString(), AmberWarn, Modifier.weight(1f))
+                SummaryStatCard(strings.tabDevices, state.approvedDevices.size.toString(), Emerald, Modifier.weight(1f)) {
+                    onSwitchTab(1)
+                }
+                SummaryStatCard(strings.tabBlocked, state.blockedDevices.size.toString(), RoseRed, Modifier.weight(1f)) {
+                    onSwitchTab(2)
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item {
-                    Surface(
-                        color = AmberWarn.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = AmberWarn)
-                            Text(
-                                text = "يوجد ${pending.size} جهاز جديد بانتظار موافقتك للدخول على الإنترنت",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
+        }
 
-                items(pending, key = { it.ip }) { device ->
-                    PendingDeviceCard(
-                        device = device,
-                        enabled = !state.isActionRunning,
-                        onApprove = { onApprove(device) },
-                        onReject = { onReject(device) }
-                    )
-                }
+        if (state.pendingDevices.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Default.CheckCircle,
+                    title = strings.noPendingTitle,
+                    subtitle = strings.noPendingDesc
+                )
+            }
+        } else {
+            items(state.pendingDevices, key = { it.macAddress.ifBlank { it.ip } }) { device ->
+                PendingDeviceCard(
+                    device = device,
+                    isBusy = state.isActionRunning,
+                    onApprove = { onApprove(device) },
+                    onReject = { onReject(device) }
+                )
             }
         }
     }
@@ -202,175 +129,109 @@ fun PendingScreen(
 @Composable
 private fun PendingDeviceCard(
     device: NetworkDevice,
-    enabled: Boolean,
+    isBusy: Boolean,
     onApprove: () -> Unit,
     onReject: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(deviceTypeIcon(device.deviceType), contentDescription = null, tint = AmberWarn, modifier = Modifier.size(24.dp))
+                    Column {
+                        Text(device.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        LtrText(device.ip, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, monospace = true)
+                    }
+                }
+                Surface(color = AmberWarn.copy(alpha = 0.16f), shape = RoundedCornerShape(999.dp)) {
                     Text(
-                        text = device.hostName.ifBlank { "جهاز جديد غير مسمى" },
-                        style = MaterialTheme.typography.titleMedium,
+                        text = if (strings.isArabic) "جديد" else "NEW",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberWarn,
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(Modifier.height(2.dp))
-                    LtrText(
-                        text = device.ip + if (device.macAddress.isNotBlank()) "  •  " + device.macAddress else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        monospace = true
-                    )
-                }
-                if (device.lastSeen.isNotBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        LtrText(
-                            text = device.lastSeen,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            LtrText(device.macAddress, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = onApprove,
-                    enabled = enabled,
+                    enabled = !isBusy,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = Emerald, contentColor = Color.White),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("قبول (Approve)", fontWeight = FontWeight.Bold)
+                    Text(strings.approve)
                 }
-
                 OutlinedButton(
                     onClick = onReject,
-                    enabled = enabled,
+                    enabled = !isBusy,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseRed),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("رفض (Reject)", fontWeight = FontWeight.Bold)
+                    Text(strings.reject)
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DevicesScreen(
     state: MainUiState,
     onSearchChange: (String) -> Unit,
-    onSortChange: (DeviceSortOption) -> Unit,
-    onDeviceClick: (NetworkDevice) -> Unit,
-    onRefresh: () -> Unit
+    onSelectDevice: (NetworkDevice) -> Unit
 ) {
-    val approved = state.approvedDevices
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (state.errorMessage != null) {
-            ErrorBanner(state.errorMessage, onRetry = onRefresh)
+    val strings = LocalAppStrings.current
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            OutlinedTextField(
+                value = state.searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text(strings.searchDevices) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        if (state.approvedDevices.isEmpty()) {
             item {
-                SummaryStatsCard(
-                    totalDownloadBytes = state.totalDownloadBytes,
-                    totalUploadBytes = state.totalUploadBytes,
-                    totalLiveDownloadBps = state.totalLiveDownloadBps,
-                    totalLiveUploadBps = state.totalLiveUploadBps,
-                    onlineCount = state.onlineApprovedCount,
-                    approvedCount = state.devices.count { it.status == com.cairocoder.mikrotekmanager.model.DeviceStatus.APPROVED }
+                EmptyStateCard(
+                    icon = Icons.Default.Devices,
+                    title = strings.noDevicesYet,
+                    subtitle = ""
                 )
             }
-
-            item {
-                OutlinedTextField(
-                    value = state.searchQuery,
-                    onValueChange = onSearchChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    placeholder = { Text("ابحث بالاسم أو IP أو MAC...") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) }
-                )
-            }
-
-            item {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    DeviceSortOption.entries.forEach { opt ->
-                        FilterChip(
-                            selected = state.sortOption == opt,
-                            onClick = { onSortChange(opt) },
-                            label = { Text(opt.labelAr) }
-                        )
-                    }
-                }
-            }
-
-            if (approved.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 40.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                Icons.Default.Devices,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(44.dp)
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "لا توجد أجهزة مطابقة",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            } else {
-                items(approved, key = { it.ip }) { device ->
-                    ApprovedDeviceCard(
-                        device = device,
-                        onClick = { onDeviceClick(device) }
-                    )
-                }
+        } else {
+            items(state.approvedDevices, key = { it.macAddress.ifBlank { it.ip } }) { device ->
+                ApprovedDeviceCard(device = device, onClick = { onSelectDevice(device) })
             }
         }
     }
@@ -381,18 +242,15 @@ private fun ApprovedDeviceCard(
     device: NetworkDevice,
     onClick: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -400,45 +258,70 @@ private fun ApprovedDeviceCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(if (device.isOnline) Emerald else Color.Gray.copy(alpha = 0.5f))
+                    Icon(
+                        deviceTypeIcon(device.deviceType),
+                        contentDescription = null,
+                        tint = if (device.isOnline) Emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
                     )
                     Column {
-                        Text(
-                            text = device.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text(device.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         LtrText(
-                            text = device.ip + if (device.macAddress.isNotBlank()) " • " + device.macAddress else "",
+                            "${device.ip}  •  ${device.macAddress}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             monospace = true
                         )
                     }
                 }
+                Surface(
+                    color = if (device.isOnline) Emerald.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = if (device.isOnline) (if (strings.isArabic) "متصل" else "Online") else (if (strings.isArabic) "غير متصل" else "Offline"),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (device.isOnline) Emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
 
-                if (device.hasSpeedLimit) {
-                    Surface(
-                        color = AmberWarn.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Default.Speed, contentDescription = null, tint = AmberWarn, modifier = Modifier.size(14.dp))
-                            LtrText(
-                                text = Formatters.formatMaxLimit(device.maxLimit),
+            if (device.isPaused || device.bedtimeSchedule != null || device.isQuotaExceeded) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (device.isPaused) {
+                        Surface(color = AmberWarn.copy(alpha = 0.18f), shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = strings.pausedBadge + (if (device.pauseTimeout.isNotBlank()) " (${device.pauseTimeout})" else ""),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AmberWarn,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    device.bedtimeSchedule?.let { sched ->
+                        Surface(color = SkyBlue.copy(alpha = 0.18f), shape = RoundedCornerShape(6.dp)) {
+                            LtrText(
+                                text = "${sched.startTime}-${sched.endTime}",
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SkyBlue,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (device.isQuotaExceeded) {
+                        Surface(color = RoseRed.copy(alpha = 0.18f), shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = strings.quotaExceededBadge,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RoseRed,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -446,59 +329,36 @@ private fun ApprovedDeviceCard(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Download, contentDescription = null, tint = Emerald, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        LtrText(
-                            text = Formatters.formatBytes(device.downloadBytes),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    LtrText(
-                        text = Formatters.formatRateBps(device.downloadRateBps),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Emerald
-                    )
-                }
+                LtrText(
+                    text = "↓ ${Formatters.formatRateBps(device.downloadRateBps)}  ↑ ${Formatters.formatRateBps(device.uploadRateBps)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SkyBlue
+                )
+                LtrText(
+                    text = if (device.quotaBytes > 0L) {
+                        "${Formatters.formatBytes(device.totalBytes)} / ${Formatters.formatBytes(device.quotaBytes)}"
+                    } else {
+                        Formatters.formatBytes(device.totalBytes)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Upload, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        LtrText(
-                            text = Formatters.formatBytes(device.uploadBytes),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    LtrText(
-                        text = Formatters.formatRateBps(device.uploadRateBps),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SkyBlue
-                    )
-                }
-
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "الإجمالي",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    LtrText(
-                        text = Formatters.formatBytes(device.totalBytes),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+            if (device.quotaBytes > 0L) {
+                LinearProgressIndicator(
+                    progress = { device.quotaProgress },
+                    color = if (device.isQuotaExceeded) RoseRed else SkyBlue,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                )
             }
         }
     }
@@ -507,86 +367,52 @@ private fun ApprovedDeviceCard(
 @Composable
 fun BlockedScreen(
     state: MainUiState,
-    onUnblockAndApprove: (NetworkDevice) -> Unit,
-    onRefresh: () -> Unit
+    onUnblock: (NetworkDevice) -> Unit
 ) {
-    val blocked = state.blockedDevices
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (state.errorMessage != null) {
-            ErrorBanner(state.errorMessage, onRetry = onRefresh)
-        }
-
-        if (blocked.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Block,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(52.dp)
-                    )
-                    Text(
-                        text = "لا توجد أجهزة محظورة",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "الأجهزة التي تضغط لها (رفض) أو (حظر) تظهر هنا ويمكنك فك حظرها في أي وقت.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+    val strings = LocalAppStrings.current
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (state.blockedDevices.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Default.Security,
+                    title = strings.noBlockedTitle,
+                    subtitle = strings.noBlockedDesc
+                )
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(blocked, key = { it.ip }) { device ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            items(state.blockedDevices, key = { it.macAddress.ifBlank { it.ip } }) { device ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(device.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            LtrText(device.ip, style = MaterialTheme.typography.bodySmall, color = RoseRed, monospace = true)
+                            if (device.macAddress.isNotBlank()) {
+                                LtrText(device.macAddress, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
+                            }
+                        }
+                        Button(
+                            onClick = { onUnblock(device) },
+                            enabled = !state.isActionRunning,
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald, contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = device.displayName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                LtrText(
-                                    text = device.ip + if (device.macAddress.isNotBlank()) " • " + device.macAddress else "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    monospace = true
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Button(
-                                onClick = { onUnblockAndApprove(device) },
-                                enabled = !state.isActionRunning,
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald, contentColor = Color.White),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("فك الحظر وقبول")
-                            }
+                            Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.unblockAndApprove)
                         }
                     }
                 }
@@ -599,6 +425,8 @@ fun BlockedScreen(
 @Composable
 fun SettingsScreen(
     state: MainUiState,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onToggleNotifications: (Boolean) -> Unit,
     onSaveSettings: (RouterSettings) -> Unit,
     onTestConnection: () -> Unit,
     onToggleDefaultBlock: (Boolean) -> Unit,
@@ -609,29 +437,39 @@ fun SettingsScreen(
     onToggleVpnAutoConnect: (Boolean) -> Unit,
     onToggleVpn: () -> Unit,
     onClearVpn: () -> Unit,
-    onOpenVpnLogs: () -> Unit
+    onOpenVpnLogs: () -> Unit,
+    onOpenSetupWizard: () -> Unit,
+    onOpenQrShare: () -> Unit,
+    onOpenQrImport: () -> Unit,
+    onCheckUpdates: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val s = state.settings
     var localHost by remember(s.localHost) { mutableStateOf(s.localHost) }
-    var wgHost by remember(s.wireguardHost) { mutableStateOf(s.wireguardHost) }
-    var portText by remember(s.port) { mutableStateOf(s.port.toString()) }
+    var vpnHost by remember(s.wireguardHost) { mutableStateOf(s.wireguardHost) }
+    var port by remember(s.port) { mutableStateOf(s.port.toString()) }
+    var useTls by remember(s.useTls) { mutableStateOf(s.useTls) }
+    var protocol by remember(s.protocol) { mutableStateOf(s.protocol) }
+    var connectionMode by remember(s.connectionMode) { mutableStateOf(s.connectionMode) }
+    var refreshInterval by remember(s.refreshInterval) { mutableStateOf(s.refreshInterval) }
     var username by remember(s.username) { mutableStateOf(s.username) }
     var password by remember(s.password) { mutableStateOf(s.password) }
     var showPassword by remember { mutableStateOf(false) }
-    var showDefaultBlockDialog by remember { mutableStateOf<Boolean?>(null) }
+    var demoMode by remember(s.demoMode) { mutableStateOf(s.demoMode) }
     var showAdvanced by remember { mutableStateOf(false) }
 
-    showDefaultBlockDialog?.let { targetEnable ->
-        ConfirmDefaultBlockDialog(
-            enabling = targetEnable,
-            approvedCount = state.devices.count { it.status == com.cairocoder.mikrotekmanager.model.DeviceStatus.APPROVED },
-            onConfirm = {
-                showDefaultBlockDialog = null
-                onToggleDefaultBlock(targetEnable)
-            },
-            onDismiss = { showDefaultBlockDialog = null }
-        )
-    }
+    fun buildUpdatedSettings(): RouterSettings = s.copy(
+        localHost = localHost.trim().ifBlank { "192.168.88.1" },
+        wireguardHost = vpnHost.trim().ifBlank { "10.10.20.1" },
+        port = port.toIntOrNull() ?: protocol.defaultPort,
+        useTls = useTls,
+        protocol = protocol,
+        connectionMode = connectionMode,
+        refreshInterval = refreshInterval,
+        username = username.trim(),
+        password = password,
+        demoMode = demoMode
+    )
 
     Column(
         modifier = Modifier
@@ -640,7 +478,7 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Default Block master switch card
+        // 1. Language Switch (AR / EN)
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -649,39 +487,71 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Shield, contentDescription = null, tint = Emerald, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "قفل الأجهزة الجديدة افتراضيًا",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Language, contentDescription = null, tint = SkyBlue)
+                    Text(strings.languageTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AppLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = state.language == lang,
+                            onClick = { onSelectLanguage(lang) },
+                            label = { Text(lang.label) }
                         )
                     }
-                    Text(
-                        text = if (state.defaultBlockRuleId != null) {
-                            "قاعدة الفايروول: MIKROTEK_DEFAULT_BLOCK"
-                        } else {
-                            "شغّل سكريبت الإعداد على MikroTik لتفعيل هذه القاعدة"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
-                Switch(
-                    checked = state.defaultBlockEnabled,
-                    enabled = state.defaultBlockRuleId != null && !state.isActionRunning,
-                    onCheckedChange = { target -> showDefaultBlockDialog = target }
-                )
             }
         }
 
-        // Built-in OpenVPN (3 modes: Auto-Setup / Manual / Import .ovpn)
+        // 2. Home Protection + New Device Notifications
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.defaultBlockTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (state.defaultBlockRuleId != null) strings.defaultBlockActiveHint else strings.defaultBlockMissingHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.defaultBlockEnabled,
+                        enabled = state.defaultBlockRuleId != null,
+                        onCheckedChange = onToggleDefaultBlock
+                    )
+                }
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Emerald, modifier = Modifier.size(20.dp))
+                        Column {
+                            Text(strings.notificationsTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(strings.notificationsDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Switch(checked = state.newDeviceNotificationsEnabled, onCheckedChange = onToggleNotifications)
+                }
+            }
+        }
+
+        // 3. Built-in VPN Card
         VpnSettingsCard(
             state = state,
             onRunAutoSetup = onRunAutoVpnSetup,
@@ -694,346 +564,241 @@ fun SettingsScreen(
             onOpenLogs = onOpenVpnLogs
         )
 
-        // Router connection settings card
+        // 4. Basic Router Settings + Step-by-Step Test Connection
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Router, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "إعدادات الاتصال بالراوتر (الأساسية)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(strings.basicRouterTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
                 OutlinedTextField(
                     value = localHost,
                     onValueChange = { localHost = it },
-                    label = { Text("عنوان الراوتر") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                    label = { Text(strings.routerAddress) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
-
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("اسم المستخدم (API User)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                    label = { Text(strings.apiUsername) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
-
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("كلمة المرور") },
-                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(strings.password) },
                     singleLine = true,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(
-                                if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = null
-                            )
+                            Icon(if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility, contentDescription = null)
                         }
-                    }
+                    },
+                    modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        onClick = {
-                            val parsedPort = portText.toIntOrNull() ?: s.protocol.defaultPort
-                            onSaveSettings(
-                                s.copy(
-                                    localHost = localHost.trim(),
-                                    wireguardHost = wgHost.trim(),
-                                    port = parsedPort,
-                                    username = username.trim(),
-                                    password = password
-                                )
-                            )
-                        },
-                        modifier = Modifier.weight(1f)
+                        onClick = { onSaveSettings(buildUpdatedSettings()) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("حفظ الإعدادات")
+                        Text(strings.saveSettings)
                     }
-
                     OutlinedButton(
                         onClick = {
-                            val parsedPort = portText.toIntOrNull() ?: s.protocol.defaultPort
-                            onSaveSettings(
-                                s.copy(
-                                    localHost = localHost.trim(),
-                                    wireguardHost = wgHost.trim(),
-                                    port = parsedPort,
-                                    username = username.trim(),
-                                    password = password
-                                )
-                            )
+                            onSaveSettings(buildUpdatedSettings())
                             onTestConnection()
                         },
+                        enabled = !state.isTestingConnection,
                         modifier = Modifier.weight(1f),
-                        enabled = !state.isTestingConnection
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        if (state.isTestingConnection) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
+                        Icon(Icons.Default.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("اختبار الاتصال")
+                        Text(strings.testConnection)
                     }
                 }
 
-                // Test Connection result
+                if (state.apiTestSteps.isNotEmpty()) {
+                    ConnectionStepTracker(steps = state.apiTestSteps, language = state.language)
+                }
+                state.apiFriendlyError?.let { err ->
+                    FriendlyErrorCard(error = err, language = state.language)
+                }
                 state.routerInfo?.let { info ->
-                    Surface(
-                        color = Emerald.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                "متصل بنجاح عبر " + info.activeRoute.badgeAr,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Emerald,
-                                fontWeight = FontWeight.Bold
-                            )
-                            LtrText("Router: " + info.identity + " (" + info.boardName + ")", style = MaterialTheme.typography.bodySmall)
-                            LtrText("RouterOS: " + info.version + "  •  CPU: " + info.cpuLoad + "%", style = MaterialTheme.typography.bodySmall)
-                            LtrText("Uptime: " + info.uptime, style = MaterialTheme.typography.bodySmall)
-                            if (info.totalMemoryBytes > 0) {
-                                LtrText(
-                                    "RAM Free: " + Formatters.formatBytes(info.freeMemoryBytes) + " / " + Formatters.formatBytes(info.totalMemoryBytes),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        }
-                    }
-                }
-
-                state.testConnectionError?.let { err ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    Surface(color = Emerald.copy(alpha = 0.14f), shape = RoundedCornerShape(10.dp)) {
                         Text(
-                            text = "فشل الاتصال: $err",
-                            modifier = Modifier.padding(12.dp),
+                            text = "✓ ${info.identity}  •  RouterOS ${info.version} (${info.boardName})",
+                            modifier = Modifier.padding(10.dp),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer
+                            color = Emerald,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
             }
         }
 
-        // Collapsible Advanced Settings (collapsed by default)
+        // 5. Quick Tools: Setup Wizard, QR Share/Import, OTA Updates
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = onOpenSetupWizard,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.runWizardBtn)
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenQrShare,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.shareQrBtn, style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenQrImport,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.importQrBtn, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onCheckUpdates,
+                    enabled = !state.isCheckingUpdate,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("${strings.checkUpdatesBtn} (v${BuildConfig.VERSION_NAME})")
+                }
+            }
+        }
+
+        // 6. Collapsible Advanced Settings (Hidden by Default)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { showAdvanced = !showAdvanced }
-                        .padding(16.dp),
+                        .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
                         Column {
-                            Text(
-                                "إعدادات متقدمة",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                "البروتوكول، البورت، مسار الاتصال، معدل التحديث، والوضع التجريبي",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Text(strings.advancedSettings, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(strings.advancedSubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    Icon(
-                        if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (showAdvanced) "إخفاء الإعدادات المتقدمة" else "عرض الإعدادات المتقدمة"
-                    )
+                    Icon(if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
                 }
 
                 if (showAdvanced) {
                     HorizontalDivider()
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-            Text("مسار الاتصال (LAN / VPN)", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ConnectionMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = s.connectionMode == mode,
-                        onClick = { onSaveSettings(s.copy(connectionMode = mode)) },
-                        label = { Text(mode.labelAr) }
-                    )
-                }
-            }
+                        Text(if (strings.isArabic) "الوضع التجريبي (Demo)" else "Demo Mode", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = demoMode, onCheckedChange = { demoMode = it })
+                    }
 
-            Text("بروتوكول الاتصال", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RouterProtocol.entries.forEach { proto ->
-                    FilterChip(
-                        selected = s.protocol == proto,
-                        onClick = {
-                            val newPort = if (s.useTls) proto.defaultTlsPort else proto.defaultPort
-                            portText = newPort.toString()
-                            onSaveSettings(s.copy(protocol = proto, port = newPort))
-                        },
-                        label = { Text(proto.labelAr) }
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = wgHost,
-                onValueChange = { wgHost = it },
-                label = { Text("IP الراوتر عبر OpenVPN") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = portText,
-                    onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("المنفذ (Port)") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text("HTTPS / TLS", style = MaterialTheme.typography.labelMedium)
-                    Switch(
-                        checked = s.useTls,
-                        onCheckedChange = { tls ->
-                            val newPort = if (tls) s.protocol.defaultTlsPort else s.protocol.defaultPort
-                            portText = newPort.toString()
-                            onSaveSettings(s.copy(useTls = tls, port = newPort))
-                        }
-                    )
-                }
-            }
-
-                        Button(
-                            onClick = {
-                                val parsedPort = portText.toIntOrNull() ?: s.protocol.defaultPort
-                                onSaveSettings(
-                                    s.copy(
-                                        localHost = localHost.trim(),
-                                        wireguardHost = wgHost.trim(),
-                                        port = parsedPort,
-                                        username = username.trim(),
-                                        password = password
-                                    )
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("حفظ الإعدادات المتقدمة")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RouterProtocol.entries.forEach { p ->
+                            FilterChip(
+                                selected = protocol == p,
+                                onClick = {
+                                    protocol = p
+                                    port = (if (useTls) p.defaultTlsPort else p.defaultPort).toString()
+                                },
+                                label = { Text(p.label(strings.language)) }
+                            )
                         }
                     }
 
-                    HorizontalDivider()
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                "معدل التحديث التلقائي",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RefreshInterval.entries.forEach { interval ->
-                    FilterChip(
-                        selected = s.refreshInterval == interval,
-                        onClick = { onSaveSettings(s.copy(refreshInterval = interval)) },
-                        label = { Text(interval.labelAr) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ConnectionMode.entries.forEach { m ->
+                            FilterChip(
+                                selected = connectionMode == m,
+                                onClick = { connectionMode = m },
+                                label = { Text(m.label(strings.language)) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = vpnHost,
+                        onValueChange = { vpnHost = it },
+                        label = { Text("VPN Router IP") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                }
-            }
-        }
-    }
 
-                    HorizontalDivider()
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (s.demoMode) AmberWarn.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "الوضع التجريبي (Demo Mode)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "جرّب كل الشاشات والقبول والرفض قبل ربط الراوتر الحقيقي",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(
-                checked = s.demoMode,
-                onCheckedChange = { enabled ->
-                    onSaveSettings(s.copy(demoMode = enabled))
-                }
-            )
-        }
-    }
-                }
-            }
-        }
+                    OutlinedTextField(
+                        value = port,
+                        onValueChange = { port = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("API Port") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-        Spacer(Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("HTTPS / TLS", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = useTls, onCheckedChange = { useTls = it })
+                    }
+
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RefreshInterval.entries.forEach { interval ->
+                            FilterChip(
+                                selected = refreshInterval == interval,
+                                onClick = { refreshInterval = interval },
+                                label = { Text(interval.label(strings.language)) }
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = { onSaveSettings(buildUpdatedSettings()) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(strings.saveAdvanced)
+                    }
+                }
+            }
+        }
     }
 }

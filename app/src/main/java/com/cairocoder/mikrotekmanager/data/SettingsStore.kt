@@ -2,11 +2,14 @@ package com.cairocoder.mikrotekmanager.data
 
 import android.content.Context
 import com.cairocoder.mikrotekmanager.model.ConnectionMode
+import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.model.RefreshInterval
 import com.cairocoder.mikrotekmanager.model.RouterProtocol
 import com.cairocoder.mikrotekmanager.model.RouterSettings
+import com.cairocoder.mikrotekmanager.util.AppLanguage
 import com.cairocoder.mikrotekmanager.vpn.VpnConfig
 import com.cairocoder.mikrotekmanager.vpn.VpnSetupMode
+import org.json.JSONObject
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("mikrotek_manager_prefs", Context.MODE_PRIVATE)
@@ -59,8 +62,66 @@ class SettingsStore(context: Context) {
             .putString("connection_mode", settings.connectionMode.name)
             .putString("refresh_interval", settings.refreshInterval.name)
             .putBoolean("demo_mode", settings.demoMode)
-            .putInt("prefs_schema_version", 3)
+            .putInt("prefs_schema_version", 4)
             .apply()
+    }
+
+    fun loadLanguage(): AppLanguage {
+        val name = prefs.getString("app_language", AppLanguage.AR.name)
+        return runCatching { AppLanguage.valueOf(name!!) }.getOrDefault(AppLanguage.AR)
+    }
+
+    fun saveLanguage(language: AppLanguage) {
+        prefs.edit().putString("app_language", language.name).apply()
+    }
+
+    fun hasCompletedSetupWizard(): Boolean {
+        if (prefs.contains("setup_wizard_completed")) {
+            return prefs.getBoolean("setup_wizard_completed", false)
+        }
+        return !prefs.getString("password", "").isNullOrBlank()
+    }
+
+    fun setSetupWizardCompleted(completed: Boolean) {
+        prefs.edit().putBoolean("setup_wizard_completed", completed).apply()
+    }
+
+    fun loadNewDeviceNotificationsEnabled(): Boolean =
+        prefs.getBoolean("new_device_notifications_enabled", true)
+
+    fun saveNewDeviceNotificationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("new_device_notifications_enabled", enabled).apply()
+    }
+
+    fun loadSeenPendingMacs(): Set<String> =
+        prefs.getStringSet("seen_pending_macs", emptySet()) ?: emptySet()
+
+    fun saveSeenPendingMacs(macs: Set<String>) {
+        prefs.edit().putStringSet("seen_pending_macs", macs).apply()
+    }
+
+    fun loadDeviceTypes(): Map<String, DeviceType> {
+        val raw = prefs.getString("device_types_json", null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = mutableMapOf<String, DeviceType>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = runCatching { DeviceType.valueOf(obj.getString(k)) }.getOrNull()
+                if (v != null) map[k.uppercase()] = v
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveDeviceType(mac: String, type: DeviceType) {
+        if (mac.isBlank()) return
+        val current = loadDeviceTypes().toMutableMap()
+        current[mac.uppercase()] = type
+        val obj = JSONObject()
+        current.forEach { (k, v) -> obj.put(k, v.name) }
+        prefs.edit().putString("device_types_json", obj.toString()).apply()
     }
 
     fun loadVpnConfig(): VpnConfig {

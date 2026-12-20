@@ -1,6 +1,8 @@
 package com.cairocoder.mikrotekmanager.data
 
 import com.cairocoder.mikrotekmanager.model.ActiveRoute
+import com.cairocoder.mikrotekmanager.model.DeviceType
+import com.cairocoder.mikrotekmanager.util.QuotaAndScheduleHelper
 import com.cairocoder.mikrotekmanager.model.ConnectionMode
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RouterInfo
@@ -126,7 +128,7 @@ class MikroTikRepository(
         }
     }
 
-    suspend fun fetchSnapshot(settings: RouterSettings, preferVpn: Boolean = false): RouterSnapshot {
+    suspend fun fetchSnapshot(settings: RouterSettings, preferVpn: Boolean = false, deviceTypesByMac: Map<String, DeviceType> = emptyMap()): RouterSnapshot {
         return runWithActiveClient(settings, preferVpn) { resolved ->
             val leases = resolved.client.getDhcpLeases()
             val lists = resolved.client.getAddressLists()
@@ -138,7 +140,8 @@ class MikroTikRepository(
                 queues = queues,
                 firewallRules = rules,
                 activeRoute = resolved.route,
-                connectedHost = resolved.host
+                connectedHost = resolved.host,
+                deviceTypesByMac = deviceTypesByMac
             )
         }
     }
@@ -229,6 +232,103 @@ class MikroTikRepository(
     suspend fun setDefaultBlockEnabled(settings: RouterSettings, ruleId: String, enabled: Boolean) {
         runWithActiveClient(settings) { resolved ->
             resolved.client.setFirewallRuleDisabled(ruleId, disabled = !enabled)
+        }
+    }
+
+    suspend fun setDataQuota(settings: RouterSettings, device: NetworkDevice, quotaBytes: Long, preferVpn: Boolean = false) {
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            val client = resolved.client
+            val baseLabel = device.nickname.ifBlank { device.hostName.ifBlank { device.ip } }
+            val baseComment = if (device.macAddress.isNotBlank()) "${device.macAddress} | $baseLabel" else baseLabel
+            val comment = QuotaAndScheduleHelper.withQuotaInComment(baseComment, quotaBytes)
+            val queueName = QuotaAndScheduleHelper.queueNameForDevice(device.macAddress, device.ip)
+
+            if (!device.queueId.isNullOrBlank()) {
+                client.updateSimpleQueue(device.queueId, comment = comment)
+            } else {
+                client.addSimpleQueue(
+                    name = queueName,
+                    target = device.ip + "/32",
+                    maxLimit = "0/0",
+                    comment = comment
+                )
+            }
+            if (quotaBytes > 0L) {
+                runCatching {
+                    client.ensureQuotaEnforcerScheduler(
+                        name = QuotaAndScheduleHelper.QUOTA_SCHEDULER_NAME,
+                        interval = "1m",
+                        scriptSource = QuotaAndScheduleHelper.buildQuotaEnforcerScript()
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun resetDataQuota(settings: RouterSettings, device: NetworkDevice, preferVpn: Boolean = false) {
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            val client = resolved.client
+            if (!device.queueId.isNullOrBlank()) {
+                client.resetSimpleQueueCounters(device.queueId)
+            }
+            if (!device.rejectedListId.isNullOrBlank()) {
+                runCatching { client.removeAddressListEntry(device.rejectedListId) }
+            }
+        }
+    }
+
+    suspend fun pauseDevice(settings: RouterSettings, device: NetworkDevice, timeout: String, preferVpn: Boolean = false) {
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            val client = resolved.client
+            if (!device.rejectedListId.isNullOrBlank()) {
+                runCatching { client.removeAddressListEntry(device.rejectedListId) }
+            }
+            val label = device.nickname.ifBlank { device.hostName.ifBlank { device.ip } }
+            val comment = "${DeviceAggregator.PAUSE_COMMENT_TAG} | $label"
+            client.addAddressListEntryWithTimeout(DeviceAggregator.LIST_REJECTED, device.ip, comment, timeout)
+        }
+    }
+
+    suspend fun resumeDevice(settings: RouterSettings, device: NetworkDevice, preferVpn: Boolean = false) {
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            val client = resolved.client
+            if (!device.rejectedListId.isNullOrBlank()) {
+                client.removeAddressListEntry(device.rejectedListId)
+            }
+        }
+    }
+
+    suspend fun setBedtimeSchedule(settings: RouterSettings, device: NetworkDevice, startTime: String, endTime: String, preferVpn: Boolean = false) {
+        if (device.macAddress.isBlank()) {
+            throw IllegalStateException("MAC address required for Bedtime Schedule")
+        }
+        val windows = QuotaAndScheduleHelper.buildBedtimeTimeWindows(startTime, endTime)
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            val client = resolved.client
+            val prefix = QuotaAndScheduleHelper.schedulePrefixForMac(device.macAddress)
+            val existing = client.getFirewallRules().filter { it.comment.startsWith(prefix, ignoreCase = true) }
+            existing.forEach { runCatching { client.removeFirewallFilterRule(it.id) } }
+
+            windows.forEachIndexed { idx, timeWindow ->
+                val comment = QuotaAndScheduleHelper.scheduleCommentForMac(device.macAddress, startTime, endTime, idx + 1)
+                client.addFirewallFilterRule(
+                    chain = "forward",
+                    action = "drop",
+                    srcMacAddress = device.macAddress,
+                    time = timeWindow,
+                    comment = comment
+                )
+            }
+        }
+    }
+
+    suspend fun removeBedtimeSchedule(settings: RouterSettings, device: NetworkDevice, preferVpn: Boolean = false) {
+        if (device.macAddress.isBlank()) return
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            val client = resolved.client
+            val prefix = QuotaAndScheduleHelper.schedulePrefixForMac(device.macAddress)
+            val existing = client.getFirewallRules().filter { it.comment.startsWith(prefix, ignoreCase = true) }
+            existing.forEach { runCatching { client.removeFirewallFilterRule(it.id) } }
         }
     }
 }
