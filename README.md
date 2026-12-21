@@ -1,12 +1,20 @@
-# Mikrotek Manager — v1.3.0
+# Mikrotek Manager — v1.4.0
 
 A modern, bilingual (**Arabic RTL / English LTR**) Android app for managing your home **MikroTik RouterOS 7** network — device approval/blocking, live speed & data quotas, parental controls, real-time new-device alerts, and a **built-in native OpenVPN 3 (`libovpn3.so`) client** for 1-tap remote management over 4G/5G.
 
-**Latest Release:** [v1.3.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
+**Latest Release:** [v1.4.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
 
 ---
 
-## What's New in v1.3.0
+## What's New in v1.4.0
+
+- **Timestamps Everywhere:** Clear bilingual timestamps with relative time on **Pending Requests** (`Requested: Dec 21 • 5:02 PM (3m ago)`), **Approved Devices** (`Approved: ...`), and **Blocked Devices** (`Blocked: ...`) — powered by local first-seen tracking, RouterOS native `creation-time` (v7 & v6), and embedded `@ts=` comment tags.
+- **Zero-Restart VPN & Network-Change Recovery:** Atomic `connectionGeneration` guard + clean OpenVPN 3 force-teardown + 18s connect watchdog + Android `ConnectivityManager.NetworkCallback` + OkHttp connection-pool eviction — switching from an offline/VPN-blocked network to a working network now reconnects cleanly without ever restarting the app!
+- **Deep Device Identification & Naming:** Embedded offline IEEE OUI vendor database (220+ consumer/home prefixes: Samsung, Apple, Huawei, Honor, Xiaomi, Oppo, OnePlus, Intel, Dell, HP, Lenovo, LG, Sony/PlayStation, Xbox, EZVIZ/Hikvision, TP-Link, Espressif/Tuya/Shelly, etc.) + DHCP `class-id` OS detection (`Android`, `Windows`, `IoT`) + **Randomized / Private Wi-Fi MAC detection**!
+
+---
+
+## Previous Highlights (v1.3.0)
 
 - **Live Bilingual Switch (`العربية / English`)** with automatic RTL/LTR layout switching in Setup Wizard and Settings.
 - **Unmistakable VPN ON/OFF Switch:** Vivid green `VPN ON • 10.10.20.x` vs. muted gray `VPN OFF`, amber `Connecting`, and red `Error`.

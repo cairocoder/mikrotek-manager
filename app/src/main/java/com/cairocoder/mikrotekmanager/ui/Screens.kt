@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -78,6 +79,7 @@ import com.cairocoder.mikrotekmanager.model.RouterProtocol
 import com.cairocoder.mikrotekmanager.model.RouterSettings
 import com.cairocoder.mikrotekmanager.util.AppLanguage
 import com.cairocoder.mikrotekmanager.util.Formatters
+import com.cairocoder.mikrotekmanager.util.TimestampFormatter
 import com.cairocoder.mikrotekmanager.util.LocalAppStrings
 
 @Composable
@@ -152,8 +154,12 @@ private fun PendingDeviceCard(
                 ) {
                     Icon(deviceTypeIcon(device.deviceType), contentDescription = null, tint = AmberWarn, modifier = Modifier.size(24.dp))
                     Column {
-                        Text(device.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(deviceLocalizedTitle(device, strings.isArabic), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         LtrText(device.ip, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, monospace = true)
+                        val badge = deviceSubtitleBadge(device, strings.isArabic)
+                        if (badge.isNotBlank()) {
+                            Text(badge, style = MaterialTheme.typography.labelSmall, color = SkyBlue)
+                        }
                     }
                 }
                 Surface(color = AmberWarn.copy(alpha = 0.16f), shape = RoundedCornerShape(999.dp)) {
@@ -168,6 +174,16 @@ private fun PendingDeviceCard(
             }
 
             LtrText(device.macAddress, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
+            device.requestedAtMillis?.let { ts ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Default.Schedule, contentDescription = null, tint = AmberWarn, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = (if (strings.isArabic) "وصل الطلب: " else "Requested: ") + TimestampFormatter.formatTimestamp(ts, strings.language),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
@@ -268,13 +284,24 @@ private fun ApprovedDeviceCard(
                         modifier = Modifier.size(24.dp)
                     )
                     Column {
-                        Text(device.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(deviceLocalizedTitle(device, strings.isArabic), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         LtrText(
                             "${device.ip}  •  ${device.macAddress}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             monospace = true
                         )
+                        val badge = deviceSubtitleBadge(device, strings.isArabic)
+                        if (badge.isNotBlank()) {
+                            Text(badge, style = MaterialTheme.typography.labelSmall, color = SkyBlue)
+                        }
+                        device.approvedAtMillis?.let { ts ->
+                            Text(
+                                text = (if (strings.isArabic) "تمت الموافقة: " else "Approved: ") + TimestampFormatter.formatTimestamp(ts, strings.language),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 Surface(
@@ -398,10 +425,24 @@ fun BlockedScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(device.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(deviceLocalizedTitle(device, strings.isArabic), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             LtrText(device.ip, style = MaterialTheme.typography.bodySmall, color = RoseRed, monospace = true)
                             if (device.macAddress.isNotBlank()) {
                                 LtrText(device.macAddress, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
+                            }
+                            val badge = deviceSubtitleBadge(device, strings.isArabic)
+                            if (badge.isNotBlank()) {
+                                Text(badge, style = MaterialTheme.typography.labelSmall, color = SkyBlue)
+                            }
+                            device.blockedAtMillis?.let { ts ->
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Default.Schedule, contentDescription = null, tint = RoseRed, modifier = Modifier.size(13.dp))
+                                    Text(
+                                        text = (if (strings.isArabic) "تم الحظر: " else "Blocked: ") + TimestampFormatter.formatTimestamp(ts, strings.language),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = RoseRed
+                                    )
+                                }
                             }
                         }
                         Button(
@@ -801,4 +842,22 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+
+private fun deviceSubtitleBadge(device: NetworkDevice, isArabic: Boolean): String {
+    val parts = mutableListOf<String>()
+    if (device.vendorName.isNotBlank()) parts.add(device.vendorName)
+    if (device.osHint.isNotBlank()) parts.add(device.osHint)
+    if (device.isRandomizedMac) {
+        parts.add(if (isArabic) "MAC عشوائي (Private Wi-Fi)" else "Private Wi-Fi")
+    }
+    return parts.joinToString(" • ")
+}
+
+private fun deviceLocalizedTitle(device: NetworkDevice, isArabic: Boolean): String {
+    if (device.nickname.isBlank() && device.isRandomizedMac && device.resolvedName == "Private Wi-Fi Mobile") {
+        return if (isArabic) "موبايل بـ MAC عشوائي (Private Wi-Fi)" else "Mobile (Private Wi-Fi)"
+    }
+    return device.displayName
 }

@@ -159,6 +159,35 @@ class SettingsStore(context: Context) {
             .apply()
     }
 
+    fun loadPendingFirstSeenMap(): Map<String, Long> {
+        val raw = prefs.getString("pending_first_seen_json", "") ?: ""
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val obj = org.json.JSONObject(raw)
+            val map = LinkedHashMap<String, Long>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optLong(k, 0L)
+                if (v > 0L) map[k.uppercase()] = v
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    fun syncPendingFirstSeen(activePendingMacs: Collection<String>, nowMillis: Long = System.currentTimeMillis()): Map<String, Long> {
+        val existing = loadPendingFirstSeenMap()
+        val activeSet = activePendingMacs.map { it.trim().uppercase() }.filter { it.isNotBlank() }.toSet()
+        val updated = LinkedHashMap<String, Long>()
+        for (mac in activeSet) {
+            updated[mac] = existing[mac] ?: nowMillis
+        }
+        val obj = org.json.JSONObject()
+        updated.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString("pending_first_seen_json", obj.toString()).apply()
+        return updated
+    }
+
     fun clearVpnConfig() {
         prefs.edit()
             .remove("vpn_profile_content")

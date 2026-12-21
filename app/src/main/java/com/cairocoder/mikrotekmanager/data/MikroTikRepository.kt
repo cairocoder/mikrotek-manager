@@ -3,6 +3,7 @@ package com.cairocoder.mikrotekmanager.data
 import com.cairocoder.mikrotekmanager.model.ActiveRoute
 import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.util.QuotaAndScheduleHelper
+import com.cairocoder.mikrotekmanager.util.TimestampFormatter
 import com.cairocoder.mikrotekmanager.model.ConnectionMode
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RouterInfo
@@ -128,7 +129,16 @@ class MikroTikRepository(
         }
     }
 
-    suspend fun fetchSnapshot(settings: RouterSettings, preferVpn: Boolean = false, deviceTypesByMac: Map<String, DeviceType> = emptyMap()): RouterSnapshot {
+    fun evictConnectionPools() {
+        RouterOsRestClient.evictAllConnectionPools()
+    }
+
+    suspend fun fetchSnapshot(
+        settings: RouterSettings,
+        preferVpn: Boolean = false,
+        deviceTypesByMac: Map<String, DeviceType> = emptyMap(),
+        pendingFirstSeenByMac: Map<String, Long> = emptyMap()
+    ): RouterSnapshot {
         return runWithActiveClient(settings, preferVpn) { resolved ->
             val leases = resolved.client.getDhcpLeases()
             val lists = resolved.client.getAddressLists()
@@ -141,7 +151,8 @@ class MikroTikRepository(
                 firewallRules = rules,
                 activeRoute = resolved.route,
                 connectedHost = resolved.host,
-                deviceTypesByMac = deviceTypesByMac
+                deviceTypesByMac = deviceTypesByMac,
+                pendingFirstSeenByMac = pendingFirstSeenByMac
             )
         }
     }
@@ -158,7 +169,11 @@ class MikroTikRepository(
             val label = device.nickname.ifBlank { device.hostName.ifBlank { device.ip } }
             val comment = if (device.macAddress.isNotBlank()) device.macAddress + " | " + label else label
             if (device.approvedListId.isNullOrBlank()) {
-                client.addAddressListEntry(DeviceAggregator.LIST_APPROVED, device.ip, comment)
+                client.addAddressListEntry(
+                    DeviceAggregator.LIST_APPROVED,
+                    device.ip,
+                    TimestampFormatter.appendTimestampTag(comment)
+                )
             }
             if (device.queueId.isNullOrBlank()) {
                 runCatching {
@@ -182,7 +197,11 @@ class MikroTikRepository(
             val label = device.nickname.ifBlank { device.hostName.ifBlank { device.ip } }
             val comment = if (device.macAddress.isNotBlank()) device.macAddress + " | " + label else label
             if (device.rejectedListId.isNullOrBlank()) {
-                client.addAddressListEntry(DeviceAggregator.LIST_REJECTED, device.ip, comment)
+                client.addAddressListEntry(
+                    DeviceAggregator.LIST_REJECTED,
+                    device.ip,
+                    TimestampFormatter.appendTimestampTag(comment)
+                )
             }
         }
     }

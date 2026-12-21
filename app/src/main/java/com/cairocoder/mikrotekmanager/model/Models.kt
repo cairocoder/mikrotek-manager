@@ -138,7 +138,9 @@ data class DhcpLease(
     val status: String = "",
     val dynamic: Boolean = true,
     val lastSeen: String = "",
-    val disabled: Boolean = false
+    val disabled: Boolean = false,
+    val classId: String = "",
+    val clientId: String = ""
 )
 
 data class AddressListEntry(
@@ -147,7 +149,8 @@ data class AddressListEntry(
     val address: String,
     val comment: String = "",
     val disabled: Boolean = false,
-    val timeout: String = ""
+    val timeout: String = "",
+    val creationTime: String = ""
 )
 
 data class SimpleQueueEntry(
@@ -195,10 +198,17 @@ data class NetworkDevice(
     val isPaused: Boolean = false,
     val pauseTimeout: String = "",
     val bedtimeSchedule: BedtimeSchedule? = null,
-    val deviceType: DeviceType = DeviceType.OTHER
+    val deviceType: DeviceType = DeviceType.OTHER,
+    val vendorName: String = "",
+    val osHint: String = "",
+    val isRandomizedMac: Boolean = false,
+    val resolvedName: String = "",
+    val requestedAtMillis: Long? = null,
+    val approvedAtMillis: Long? = null,
+    val blockedAtMillis: Long? = null
 ) {
     val displayName: String
-        get() = nickname.ifBlank { hostName.ifBlank { "جهاز غير مسمى ($ip)" } }
+        get() = nickname.ifBlank { resolvedName.ifBlank { hostName.ifBlank { "جهاز غير مسمى ($ip)" } } }
 
     val totalBytes: Long
         get() = downloadBytes + uploadBytes

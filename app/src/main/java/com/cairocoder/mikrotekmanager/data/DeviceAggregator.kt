@@ -9,8 +9,10 @@ import com.cairocoder.mikrotekmanager.model.FirewallRule
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RouterSnapshot
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
+import com.cairocoder.mikrotekmanager.util.DeviceIdentifier
 import com.cairocoder.mikrotekmanager.util.Formatters
 import com.cairocoder.mikrotekmanager.util.QuotaAndScheduleHelper
+import com.cairocoder.mikrotekmanager.util.TimestampFormatter
 
 object DeviceAggregator {
 
@@ -26,7 +28,9 @@ object DeviceAggregator {
         firewallRules: List<FirewallRule>,
         activeRoute: ActiveRoute,
         connectedHost: String,
-        deviceTypesByMac: Map<String, DeviceType> = emptyMap()
+        deviceTypesByMac: Map<String, DeviceType> = emptyMap(),
+        pendingFirstSeenByMac: Map<String, Long> = emptyMap(),
+        nowMillis: Long = System.currentTimeMillis()
     ): RouterSnapshot {
         val approvedByIp = addressLists
             .filter { it.list == LIST_APPROVED && !it.disabled }
@@ -75,7 +79,29 @@ object DeviceAggregator {
             val mac = lease?.macAddress.orEmpty().uppercase()
             val quotaBytes = QuotaAndScheduleHelper.parseQuotaBytesFromComment(queue?.comment)
             val bedtime = QuotaAndScheduleHelper.parseBedtimeScheduleFromRules(mac, firewallRules)
-            val deviceType = deviceTypesByMac[mac] ?: DeviceType.guessFromName(lease?.hostName.orEmpty(), nickname)
+
+            val identity = DeviceIdentifier.identify(
+                mac = mac,
+                hostName = lease?.hostName,
+                classId = lease?.classId,
+                nickname = nickname,
+                savedType = deviceTypesByMac[mac],
+                ip = ip
+            )
+
+            val requestedAt = if (status == DeviceStatus.PENDING) {
+                pendingFirstSeenByMac[mac]
+                    ?: TimestampFormatter.parseLastSeenDurationMillis(lease?.lastSeen, nowMillis)
+                    ?: nowMillis
+            } else null
+
+            val approvedAt = if (approved != null) {
+                TimestampFormatter.resolveEntryTimestamp(approved.comment, approved.creationTime, nowMillis)
+            } else null
+
+            val blockedAt = if (rejected != null && !isPaused) {
+                TimestampFormatter.resolveEntryTimestamp(rejected.comment, rejected.creationTime, nowMillis)
+            } else null
 
             NetworkDevice(
                 ip = ip,
@@ -86,10 +112,10 @@ object DeviceAggregator {
                 isOnline = isOnline,
                 lastSeen = lease?.lastSeen.orEmpty(),
                 isStaticLease = lease != null && !lease.dynamic,
-                leaseId = lease?.id,
-                approvedListId = approved?.id,
-                rejectedListId = rejected?.id,
-                queueId = queue?.id,
+                leaseId = lease?.id?.takeIf { it.isNotBlank() },
+                approvedListId = approved?.id?.takeIf { it.isNotBlank() },
+                rejectedListId = rejected?.id?.takeIf { it.isNotBlank() },
+                queueId = queue?.id?.takeIf { it.isNotBlank() },
                 downloadBytes = queue?.downloadBytes ?: 0L,
                 uploadBytes = queue?.uploadBytes ?: 0L,
                 downloadRateBps = queue?.downloadRateBps ?: 0L,
@@ -97,11 +123,26 @@ object DeviceAggregator {
                 maxLimit = queue?.maxLimit ?: "0/0",
                 quotaBytes = quotaBytes,
                 isPaused = isPaused,
-                pauseTimeout = if (isPaused) rejected?.timeout.orEmpty() else "",
+                pauseTimeout = rejected?.timeout.orEmpty(),
                 bedtimeSchedule = bedtime,
-                deviceType = deviceType
+                deviceType = identity.deviceType,
+                vendorName = identity.vendorName,
+                osHint = identity.osHint,
+                isRandomizedMac = identity.isRandomizedMac,
+                resolvedName = identity.displayName,
+                requestedAtMillis = requestedAt,
+                approvedAtMillis = approvedAt,
+                blockedAtMillis = blockedAt
             )
-        }
+        }.sortedWith(
+            compareBy<NetworkDevice> {
+                when (it.status) {
+                    DeviceStatus.PENDING -> 0
+                    DeviceStatus.APPROVED -> 1
+                    DeviceStatus.BLOCKED -> 2
+                }
+            }.thenByDescending { it.totalBytes }
+        )
 
         val defaultBlockRule = firewallRules.firstOrNull {
             it.comment.contains(DEFAULT_BLOCK_COMMENT, ignoreCase = true)

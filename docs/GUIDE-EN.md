@@ -1,4 +1,9 @@
-# Mikrotek Manager User Guide — v1.3.0
+# Mikrotek Manager User Guide — v1.4.0
+
+## What's New in v1.4.0
+- **Timestamps on Every Tab:** Shows exact arrival time on **Pending Requests**, approval time on **Approved Devices**, and block time on **Blocked Devices** using local first-seen tracking, RouterOS native `creation-time`, and clean `@ts=` tags.
+- **Seamless Network-Switch Recovery:** Generation-guarded OpenVPN 3 teardown, 18s connect watchdog, `ConnectivityManager.NetworkCallback`, and OkHttp connection-pool eviction eliminate stuck connections when moving from offline/VPN-blocked networks to working networks.
+- **Deep Device Identification:** Offline 220+ IEEE OUI vendor database + DHCP `class-id` OS detection + Private Wi-Fi randomized MAC detection so devices show clean names & vendor badges instead of `localhost`.
 
 ## 1. Installation & First-Run Setup Wizard
 1. Download the latest signed **APK** from [GitHub Releases](https://github.com/cairocoder/mikrotek-manager/releases/latest).

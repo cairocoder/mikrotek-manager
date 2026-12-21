@@ -2,6 +2,10 @@ package com.cairocoder.mikrotekmanager.ui
 
 import android.app.Application
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -142,14 +146,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private var autoRefreshJob: Job? = null
+    private var networkChangeJob: Job? = null
     private var autoVpnAttemptedThisSession = false
+    private var lastNetworkKey: String? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     init {
         observeVpnEngine()
+        registerNetworkCallback(application)
         NewDeviceMonitorWorker.schedule(application, _uiState.value.newDeviceNotificationsEnabled)
         refresh()
         restartAutoRefresh()
         checkForUpdates(silent = true)
+    }
+
+    private fun registerNetworkCallback(application: Application) {
+        val cm = application.getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                handleNetworkTransition(cm, network)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                handleNetworkTransition(cm, network, caps)
+            }
+
+            override fun onLost(network: Network) {
+                repository.evictConnectionPools()
+                autoVpnAttemptedThisSession = false
+            }
+        }
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching {
+            cm.registerNetworkCallback(req, cb)
+            networkCallback = cb
+        }
+    }
+
+    private fun handleNetworkTransition(
+        cm: ConnectivityManager,
+        network: Network,
+        capsOverride: NetworkCapabilities? = null
+    ) {
+        val caps = capsOverride ?: cm.getNetworkCapabilities(network) ?: return
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+        val transport = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELL"
+            else -> "OTHER"
+        }
+        val key = "${network.networkHandle}:$transport"
+        if (key == lastNetworkKey) return
+        val isFirst = (lastNetworkKey == null)
+        lastNetworkKey = key
+        if (isFirst) return
+
+        networkChangeJob?.cancel()
+        networkChangeJob = viewModelScope.launch {
+            repository.evictConnectionPools()
+            autoVpnAttemptedThisSession = false
+            VpnEngineManager.resetStuckStateForNetworkChange(getApplication())
+            _uiState.update { it.copy(errorMessage = null, apiFriendlyError = null) }
+            delay(500L)
+            refresh(silent = false)
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        networkChangeJob?.cancel()
+        val cm = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+        networkCallback?.let { cb -> runCatching { cm?.unregisterNetworkCallback(cb) } }
+        networkCallback = null
     }
 
     private fun builtInVpnConnected(): Boolean =
@@ -244,15 +314,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val vpnCfg = current.vpnConfig
 
             if (!silent) {
+                repository.evictConnectionPools()
+                autoVpnAttemptedThisSession = false
                 _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             }
 
+            val vpnSt = VpnEngineManager.state.value
             if (!settings.demoMode &&
                 settings.password.isNotBlank() &&
                 settings.connectionMode == ConnectionMode.AUTO &&
                 vpnCfg.isConfigured &&
                 vpnCfg.autoConnectOnRemote &&
-                VpnEngineManager.state.value == VpnConnectionState.DISCONNECTED &&
+                (vpnSt == VpnConnectionState.DISCONNECTED || vpnSt == VpnConnectionState.ERROR) &&
                 (!silent || !autoVpnAttemptedThisSession)
             ) {
                 val lanReachable = repository.probeLocalReachable(settings)
@@ -265,18 +338,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             try {
+                val firstSeenMap = settingsStore.loadPendingFirstSeenMap()
                 val snapshot = repository.fetchSnapshot(
                     settings = settings,
                     preferVpn = builtInVpnConnected(),
-                    deviceTypesByMac = settingsStore.loadDeviceTypes()
+                    deviceTypesByMac = settingsStore.loadDeviceTypes(),
+                    pendingFirstSeenByMac = firstSeenMap
                 )
                 val pending = snapshot.devices.filter { it.status == DeviceStatus.PENDING }
+                val syncedFirstSeen = settingsStore.syncPendingFirstSeen(pending.map { it.macAddress })
+                val devicesWithSyncedTs = snapshot.devices.map { d ->
+                    if (d.status == DeviceStatus.PENDING && d.macAddress.isNotBlank()) {
+                        d.copy(requestedAtMillis = syncedFirstSeen[d.macAddress.uppercase()] ?: d.requestedAtMillis)
+                    } else d
+                }
                 if (pending.isNotEmpty() && !settings.demoMode) {
                     NewDeviceNotifier.notifyNewPendingDevices(getApplication(), pending)
                 }
                 _uiState.update {
                     it.copy(
-                        devices = snapshot.devices,
+                        devices = devicesWithSyncedTs,
                         activeRoute = snapshot.activeRoute,
                         connectedHost = snapshot.connectedHost,
                         defaultBlockRuleId = snapshot.defaultBlockRuleId,
@@ -568,6 +649,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleVpn() {
+        repository.evictConnectionPools()
+        autoVpnAttemptedThisSession = false
         val currentState = _uiState.value.vpnState
         if (currentState == VpnConnectionState.CONNECTED || currentState == VpnConnectionState.CONNECTING) {
             VpnEngineManager.stopVpn(getApplication())

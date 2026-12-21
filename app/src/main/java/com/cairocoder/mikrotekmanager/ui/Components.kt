@@ -70,6 +70,7 @@ import com.cairocoder.mikrotekmanager.model.DataQuotaPreset
 import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.util.Formatters
+import com.cairocoder.mikrotekmanager.util.TimestampFormatter
 import com.cairocoder.mikrotekmanager.util.LocalAppStrings
 
 @Composable
@@ -234,6 +235,21 @@ fun DeviceDetailSheet(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         LtrText(device.ip, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
                         LtrText(device.macAddress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
+                    }
+                    val metaParts = buildList {
+                        if (device.vendorName.isNotBlank()) add(device.vendorName)
+                        if (device.osHint.isNotBlank()) add(device.osHint)
+                        if (device.isRandomizedMac) add(if (strings.isArabic) "MAC عشوائي (Private Wi-Fi)" else "Private Wi-Fi")
+                    }
+                    if (metaParts.isNotEmpty()) {
+                        Text(metaParts.joinToString(" • "), style = MaterialTheme.typography.labelSmall, color = SkyBlue)
+                    }
+                    device.approvedAtMillis?.let { ts ->
+                        Text(
+                            text = (if (strings.isArabic) "تمت الموافقة: " else "Approved: ") + TimestampFormatter.formatTimestamp(ts, strings.language),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

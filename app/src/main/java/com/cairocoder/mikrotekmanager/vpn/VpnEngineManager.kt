@@ -13,12 +13,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 object VpnEngineManager {
     private const val MAX_SESSIONS = 10
     private const val MAX_LINES_PER_SESSION = 200
 
     private val sessionCounter = AtomicInteger(0)
+    private val generationCounter = AtomicLong(0L)
 
     private val _state = MutableStateFlow(VpnConnectionState.DISCONNECTED)
     val state: StateFlow<VpnConnectionState> = _state.asStateFlow()
@@ -43,7 +45,12 @@ object VpnEngineManager {
 
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
 
-    fun startNewSession(serverLabel: String): VpnConnectionSession {
+    fun currentGeneration(): Long = generationCounter.get()
+
+    fun isCurrentGeneration(generation: Long): Boolean = generation == generationCounter.get()
+
+    fun startNewSession(serverLabel: String): Pair<VpnConnectionSession, Long> {
+        val gen = generationCounter.incrementAndGet()
         val initialSteps = ConnectionErrorMapper.advanceSteps(ConnectionErrorMapper.defaultVpnSteps(), 0, failed = false)
         val session = VpnConnectionSession(
             id = sessionCounter.incrementAndGet(),
@@ -57,25 +64,26 @@ object VpnEngineManager {
         _steps.value = initialSteps
         _friendlyError.value = null
         _lastError.value = null
+        _assignedIp.value = null
         _logs.value = emptyList()
-        return session
+        return session to gen
     }
 
     fun startVpn(context: Context, config: VpnConfig, lanHost: String = "192.168.88.1") {
         val label = "${config.serverHost}:${config.serverPort} (${config.protocol.uppercase()})"
-        startNewSession(label)
+        val (_, gen) = startNewSession(label)
 
         val profile = config.effectiveProfileContent(lanHost)
         val validationError = OvpnProfileBuilder.validateProfile(profile)
         if (validationError != null) {
-            recordFriendlyError(ConnectionErrorMapper.mapVpnError(validationError, "CONFIG_ERROR"))
+            recordFriendlyError(ConnectionErrorMapper.mapVpnError(validationError, "CONFIG_ERROR"), gen)
             return
         }
 
         _assignedIp.value = null
-        updateState(VpnConnectionState.CONNECTING)
-        updateStep(1)
-        appendLog("Starting OpenVPN 3 -> $label")
+        updateState(VpnConnectionState.CONNECTING, gen)
+        updateStep(1, gen)
+        appendLog("Starting OpenVPN 3 (gen=#$gen) -> $label", gen)
 
         val intent = Intent(context, MikrotekVpnService::class.java).apply {
             action = MikrotekVpnService.ACTION_START
@@ -83,105 +91,132 @@ object VpnEngineManager {
             putExtra(MikrotekVpnService.EXTRA_USERNAME, config.username)
             putExtra(MikrotekVpnService.EXTRA_PASSWORD, config.password)
             putExtra(MikrotekVpnService.EXTRA_SERVER_LABEL, "${config.serverHost}:${config.serverPort}")
+            putExtra(MikrotekVpnService.EXTRA_GENERATION, gen)
         }
         ContextCompat.startForegroundService(context, intent)
     }
 
     fun stopVpn(context: Context) {
-        appendLog("Stopping VPN connection...")
+        val gen = generationCounter.incrementAndGet()
+        appendLog("Stopping VPN connection...", gen)
         val intent = Intent(context, MikrotekVpnService::class.java).apply {
             action = MikrotekVpnService.ACTION_STOP
         }
         runCatching { context.startService(intent) }
-        updateState(VpnConnectionState.DISCONNECTED)
+        _state.value = VpnConnectionState.DISCONNECTED
         _assignedIp.value = null
     }
 
-    fun recordPermissionDenied() {
-        if (_sessions.value.isEmpty() || _sessions.value.first().status != VpnConnectionState.CONNECTING) {
-            startNewSession("VPN Permission")
+    /**
+     * Called when the device switches networks (e.g. Offline/Blocked Wi-Fi -> 4G/5G or working Wi-Fi).
+     * Advances the generation so any stale callbacks from the old broken network are ignored,
+     * and clears stuck ERROR / CONNECTING state so fresh connections work immediately without restarting the app.
+     */
+    fun resetStuckStateForNetworkChange(context: Context? = null) {
+        val st = _state.value
+        if (st == VpnConnectionState.ERROR || st == VpnConnectionState.CONNECTING) {
+            generationCounter.incrementAndGet()
+            context?.let {
+                val intent = Intent(it, MikrotekVpnService::class.java).apply {
+                    action = MikrotekVpnService.ACTION_STOP
+                }
+                runCatching { it.startService(intent) }
+            }
+            _state.value = VpnConnectionState.DISCONNECTED
+            _assignedIp.value = null
+            _friendlyError.value = null
+            _lastError.value = null
         }
-        recordFriendlyError(ConnectionErrorMapper.mapVpnError("Android VPN permission denied", "PERMISSION_DENIED"))
     }
 
-    internal fun updateStep(activeStepIndex: Int) {
+    fun recordPermissionDenied() {
+        val gen = if (_sessions.value.isEmpty() || _sessions.value.first().status != VpnConnectionState.CONNECTING) {
+            startNewSession("VPN Permission").second
+        } else {
+            generationCounter.get()
+        }
+        recordFriendlyError(ConnectionErrorMapper.mapVpnError("Android VPN permission denied", "PERMISSION_DENIED"), gen)
+    }
+
+    internal fun updateStep(activeStepIndex: Int, generation: Long = currentGeneration()) {
+        if (!isCurrentGeneration(generation)) return
         val nextSteps = ConnectionErrorMapper.advanceSteps(ConnectionErrorMapper.defaultVpnSteps(), activeStepIndex, failed = false)
         _steps.value = nextSteps
         mutateLatestSession { it.copy(steps = nextSteps) }
     }
 
-    internal fun updateState(newState: VpnConnectionState) {
+    internal fun updateState(newState: VpnConnectionState, generation: Long = currentGeneration()) {
+        if (!isCurrentGeneration(generation)) return
         _state.value = newState
         if (newState == VpnConnectionState.CONNECTED) {
-            _lastError.value = null
-            _friendlyError.value = null
             val doneSteps = ConnectionErrorMapper.markAllDone(ConnectionErrorMapper.defaultVpnSteps())
             _steps.value = doneSteps
+            _friendlyError.value = null
+            _lastError.value = null
             mutateLatestSession { it.copy(status = newState, steps = doneSteps, friendlyError = null) }
+        } else if (newState == VpnConnectionState.DISCONNECTED) {
+            _assignedIp.value = null
+            mutateLatestSession {
+                if (it.status == VpnConnectionState.ERROR) it else it.copy(status = newState)
+            }
         } else {
             mutateLatestSession { it.copy(status = newState) }
         }
     }
 
-    internal fun updateAssignedIp(ip: String?) {
+    internal fun updateAssignedIp(ip: String?, generation: Long = currentGeneration()) {
+        if (!isCurrentGeneration(generation)) return
         _assignedIp.value = ip
     }
 
-    internal fun updateError(message: String, eventName: String = "") {
-        val mapped = ConnectionErrorMapper.mapVpnError(message, eventName)
-        recordFriendlyError(mapped)
+    internal fun updateError(rawReason: String, eventName: String = "", generation: Long = currentGeneration()) {
+        if (!isCurrentGeneration(generation)) return
+        recordFriendlyError(ConnectionErrorMapper.mapVpnError(rawReason, eventName), generation)
     }
 
-    internal fun recordFriendlyError(err: FriendlyConnectionError) {
-        _friendlyError.value = err
-        _lastError.value = "[${err.code}] ${err.titleAr}"
-        _state.value = VpnConnectionState.ERROR
+    internal fun recordFriendlyError(error: FriendlyConnectionError, generation: Long = currentGeneration()) {
+        if (!isCurrentGeneration(generation)) return
         val failedSteps = ConnectionErrorMapper.advanceSteps(
             ConnectionErrorMapper.defaultVpnSteps(),
-            err.failedStepIndex,
+            error.failedStepIndex,
             failed = true
         )
         _steps.value = failedSteps
+        _friendlyError.value = error
+        _lastError.value = "[${error.code}] ${error.titleAr}"
+        _state.value = VpnConnectionState.ERROR
+        _assignedIp.value = null
+        appendLog("ERROR [${error.code}]: ${error.rawDetail.ifBlank { error.messageEn }}", generation)
         mutateLatestSession {
             it.copy(
                 status = VpnConnectionState.ERROR,
                 steps = failedSteps,
-                friendlyError = err
+                friendlyError = error
             )
         }
-        appendLog("ERROR [${err.code}]: ${err.rawDetail.ifBlank { err.titleEn }}")
     }
 
-    internal fun appendLog(rawLine: String) {
-        val clean = rawLine.trim()
-        if (clean.isEmpty()) return
-        val stamped = "[${timeFormat.format(Date())}] $clean"
-        if (_sessions.value.isEmpty()) {
-            startNewSession("VPN")
-        }
+    internal fun appendLog(line: String, generation: Long = currentGeneration()) {
+        if (!isCurrentGeneration(generation)) return
+        val entry = "[${timeFormat.format(Date())}] $line"
+        val nextFlat = (_logs.value + entry).takeLast(MAX_LINES_PER_SESSION)
+        _logs.value = nextFlat
         mutateLatestSession { session ->
-            val updatedLines = if (session.lines.size >= MAX_LINES_PER_SESSION) {
-                session.lines.drop(session.lines.size - MAX_LINES_PER_SESSION + 1) + stamped
-            } else {
-                session.lines + stamped
-            }
-            session.copy(lines = updatedLines)
+            session.copy(lines = (session.lines + entry).takeLast(MAX_LINES_PER_SESSION))
         }
-        _logs.value = _sessions.value.firstOrNull()?.lines ?: emptyList()
-    }
-
-    private fun mutateLatestSession(transform: (VpnConnectionSession) -> VpnConnectionSession) {
-        val list = _sessions.value
-        if (list.isEmpty()) return
-        val updated = listOf(transform(list.first())) + list.drop(1)
-        _sessions.value = updated
     }
 
     fun clearLogs() {
-        _sessions.value = emptyList()
         _logs.value = emptyList()
+        _sessions.value = emptyList()
         _friendlyError.value = null
         _lastError.value = null
-        _steps.value = ConnectionErrorMapper.defaultVpnSteps()
+    }
+
+    private fun mutateLatestSession(transform: (VpnConnectionSession) -> VpnConnectionSession) {
+        val current = _sessions.value
+        if (current.isEmpty()) return
+        val updated = listOf(transform(current.first())) + current.drop(1)
+        _sessions.value = updated
     }
 }

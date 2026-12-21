@@ -138,7 +138,9 @@ class RouterOsNativeClient(
                     status = m["status"].orEmpty(),
                     dynamic = m["dynamic"] != "false",
                     lastSeen = m["last-seen"].orEmpty(),
-                    disabled = m["disabled"] == "true"
+                    disabled = m["disabled"] == "true",
+                    classId = m["class-id"].orEmpty(),
+                    clientId = m["client-id"].orEmpty()
                 )
             }
         }
@@ -154,7 +156,9 @@ class RouterOsNativeClient(
                     list = m["list"].orEmpty(),
                     address = addr,
                     comment = m["comment"].orEmpty(),
-                    disabled = m["disabled"] == "true"
+                    disabled = m["disabled"] == "true",
+                    timeout = m["timeout"].orEmpty(),
+                    creationTime = m["creation-time"].orEmpty()
                 )
             }
         }

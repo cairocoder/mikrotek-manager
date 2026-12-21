@@ -75,7 +75,15 @@ object Formatters {
 
     fun extractNickname(comment: String?): String {
         if (comment.isNullOrBlank()) return ""
-        val trimmed = comment.trim()
-        return if (trimmed.contains("|")) trimmed.substringAfter("|").trim() else trimmed
+        val withoutTs = TimestampFormatter.stripTimestampTag(comment)
+            .replace(Regex("\\s*quotaBytes=\\d+"), "")
+            .trim()
+        if (withoutTs.isEmpty()) return ""
+        val parts = withoutTs.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return ""
+        val candidate = if (parts.size >= 2) parts[1] else parts[0]
+        // Ignore internal tags or raw MACs as nicknames
+        if (candidate.startsWith("MIKROTEK_", ignoreCase = true)) return ""
+        return candidate
     }
 }

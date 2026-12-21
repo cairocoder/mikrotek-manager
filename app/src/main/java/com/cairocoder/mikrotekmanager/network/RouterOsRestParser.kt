@@ -46,7 +46,9 @@ object RouterOsRestParser {
                     status = o.optString("status", ""),
                     dynamic = parseBool(o, "dynamic", true),
                     lastSeen = o.optString("last-seen", ""),
-                    disabled = parseBool(o, "disabled", false)
+                    disabled = parseBool(o, "disabled", false),
+                    classId = o.optString("class-id", ""),
+                    clientId = o.optString("client-id", "")
                 )
             )
         }
@@ -67,7 +69,8 @@ object RouterOsRestParser {
                     address = address,
                     comment = o.optString("comment", ""),
                     disabled = parseBool(o, "disabled", false),
-                    timeout = o.optString("timeout", "")
+                    timeout = o.optString("timeout", ""),
+                    creationTime = o.optString("creation-time", "")
                 )
             )
         }

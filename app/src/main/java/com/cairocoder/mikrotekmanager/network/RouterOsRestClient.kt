@@ -7,6 +7,7 @@ import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -214,8 +215,16 @@ class RouterOsRestClient(
     }
 
     companion object {
+        private val sharedConnectionPool = ConnectionPool(5, 30, TimeUnit.SECONDS)
+
+        fun evictAllConnectionPools() {
+            runCatching { sharedConnectionPool.evictAll() }
+        }
+
         private fun buildHttpClient(trustSelfSigned: Boolean, timeoutSeconds: Long): OkHttpClient {
             val builder = OkHttpClient.Builder()
+                .connectionPool(sharedConnectionPool)
+                .retryOnConnectionFailure(true)
                 .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
                 .readTimeout(timeoutSeconds + 4L, TimeUnit.SECONDS)
                 .writeTimeout(timeoutSeconds + 4L, TimeUnit.SECONDS)

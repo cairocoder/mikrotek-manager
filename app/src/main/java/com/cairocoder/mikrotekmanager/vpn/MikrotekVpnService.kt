@@ -19,7 +19,11 @@ import net.openvpn.ovpn3.ClientAPI_LogInfo
 import net.openvpn.ovpn3.ClientAPI_OpenVPNClient
 import net.openvpn.ovpn3.ClientAPI_ProvideCreds
 import java.net.InetAddress
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class MikrotekVpnService : VpnService() {
 
@@ -31,35 +35,49 @@ class MikrotekVpnService : VpnService() {
         const val EXTRA_USERNAME = "extra_username"
         const val EXTRA_PASSWORD = "extra_password"
         const val EXTRA_SERVER_LABEL = "extra_server_label"
+        const val EXTRA_GENERATION = "extra_generation"
 
         private const val CHANNEL_ID = "mikrotek_vpn_channel"
         private const val NOTIFICATION_ID = 44301
+        private const val CONNECT_WATCHDOG_SECONDS = 18L
 
         @Volatile
         private var nativeLoaded = false
 
-        private fun ensureNativeLoaded(): Boolean {
+        private fun ensureNativeLoaded(gen: Long): Boolean {
             if (nativeLoaded) return true
             return runCatching {
                 System.loadLibrary("ovpn3")
                 nativeLoaded = true
                 true
             }.getOrElse { err ->
-                VpnEngineManager.updateError("Native OpenVPN library error: ${err.message}", "TUN_SETUP_FAILED")
+                VpnEngineManager.updateError("Native OpenVPN library error: ${err.message}", "TUN_SETUP_FAILED", gen)
                 false
             }
         }
     }
 
+    private val activeGeneration = AtomicLong(0L)
+    private val watchdogExecutor = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "MikrotekVpnWatchdog").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var watchdogFuture: ScheduledFuture<*>? = null
+
+    @Volatile
     private var vpnThread: Thread? = null
+
+    @Volatile
     private var activeClient: Ovpn3Runner? = null
-    private val stopping = AtomicBoolean(false)
+
     private var serverLabel: String = ""
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopConnection()
+                activeGeneration.incrementAndGet()
+                teardownActiveRunner(updateEngineDisconnected = true)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -68,15 +86,16 @@ class MikrotekVpnService : VpnService() {
                 val username = intent.getStringExtra(EXTRA_USERNAME).orEmpty()
                 val password = intent.getStringExtra(EXTRA_PASSWORD).orEmpty()
                 serverLabel = intent.getStringExtra(EXTRA_SERVER_LABEL).orEmpty()
+                val gen = intent.getLongExtra(EXTRA_GENERATION, VpnEngineManager.currentGeneration())
 
                 if (profile.isBlank()) {
-                    VpnEngineManager.updateError("Empty OpenVPN profile", "CONFIG_ERROR")
+                    VpnEngineManager.updateError("Empty OpenVPN profile", "CONFIG_ERROR", gen)
                     stopSelf()
                     return START_NOT_STICKY
                 }
 
                 startForegroundCompat("VPN Connecting...", serverLabel)
-                startConnection(profile, username, password)
+                startConnection(profile, username, password, gen)
                 return START_STICKY
             }
             else -> {
@@ -86,72 +105,122 @@ class MikrotekVpnService : VpnService() {
         }
     }
 
-    private fun startConnection(profile: String, username: String, password: String) {
-        stopConnection()
-        stopping.set(false)
+    private fun startConnection(profile: String, username: String, password: String, gen: Long) {
+        // 1. Force-teardown any previous/stuck attempt cleanly WITHOUT touching the new generation's state
+        activeGeneration.set(gen)
+        teardownActiveRunner(updateEngineDisconnected = false)
 
-        if (!ensureNativeLoaded()) {
-            stopSelf()
+        if (!ensureNativeLoaded(gen)) {
+            stopSelfIfCurrent(gen)
             return
         }
 
-        VpnEngineManager.updateState(VpnConnectionState.CONNECTING)
+        VpnEngineManager.updateState(VpnConnectionState.CONNECTING, gen)
 
         val runner = Ovpn3Runner(
             service = this,
+            generation = gen,
             profileContent = profile,
             vpnUsername = username,
             vpnPassword = password
         )
         activeClient = runner
 
+        // 2. Schedule 18-second connect watchdog so a blocked/offline network NEVER hangs the engine
+        cancelWatchdog()
+        watchdogFuture = watchdogExecutor.schedule({
+            if (isCurrent(gen) && VpnEngineManager.state.value == VpnConnectionState.CONNECTING) {
+                VpnEngineManager.appendLog("Connect watchdog timeout (${CONNECT_WATCHDOG_SECONDS}s) — aborting hung attempt", gen)
+                runner.markAborted()
+                runCatching { runner.stop() }
+                runner.closeTun()
+                VpnEngineManager.updateError(
+                    "Connection timed out after ${CONNECT_WATCHDOG_SECONDS}s (server or TCP 443 unreachable)",
+                    "CONNECTION_TIMEOUT",
+                    gen
+                )
+            }
+        }, CONNECT_WATCHDOG_SECONDS, TimeUnit.SECONDS)
+
         vpnThread = Thread({
             try {
                 runner.runSession()
             } catch (t: Throwable) {
-                if (!stopping.get()) {
-                    VpnEngineManager.updateError(t.message ?: t.javaClass.simpleName, "TRANSPORT_ERROR")
+                if (isCurrent(gen) && !runner.isAborted()) {
+                    VpnEngineManager.updateError(t.message ?: t.javaClass.simpleName, "TRANSPORT_ERROR", gen)
                 }
             } finally {
-                if (!stopping.get() && VpnEngineManager.state.value != VpnConnectionState.ERROR) {
-                    VpnEngineManager.updateState(VpnConnectionState.DISCONNECTED)
+                runner.closeTun()
+                if (isCurrent(gen)) {
+                    cancelWatchdog()
+                    if (!runner.isAborted() && VpnEngineManager.state.value != VpnConnectionState.ERROR) {
+                        VpnEngineManager.updateState(VpnConnectionState.DISCONNECTED, gen)
+                    }
+                    VpnEngineManager.updateAssignedIp(null, gen)
+                    runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                    stopSelf()
                 }
-                VpnEngineManager.updateAssignedIp(null)
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                stopSelf()
             }
-        }, "MikrotekOpenVPN3").apply {
+        }, "MikrotekOpenVPN3-g$gen").apply {
             isDaemon = true
             start()
         }
     }
 
-    private fun stopConnection() {
-        stopping.set(true)
-        val client = activeClient
+    private fun teardownActiveRunner(updateEngineDisconnected: Boolean) {
+        cancelWatchdog()
+        val oldClient = activeClient
+        val oldThread = vpnThread
         activeClient = null
-        if (client != null) {
-            Thread({
-                runCatching { client.stop() }
-            }, "MikrotekOpenVPNStop").start()
-        }
         vpnThread = null
-        VpnEngineManager.updateAssignedIp(null)
-        VpnEngineManager.updateState(VpnConnectionState.DISCONNECTED)
-        runCatching {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+
+        if (oldClient != null) {
+            oldClient.markAborted()
+            oldClient.closeTun()
+            val stopper = Thread({
+                runCatching { oldClient.stop() }
+            }, "MikrotekOpenVPNStop").apply {
+                isDaemon = true
+                start()
+            }
+            // Brief join so native client exits cleanly before a new socket binds
+            runCatching { stopper.join(400L) }
+        }
+        runCatching { oldThread?.interrupt() }
+
+        if (updateEngineDisconnected) {
+            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        }
+    }
+
+    private fun cancelWatchdog() {
+        runCatching { watchdogFuture?.cancel(false) }
+        watchdogFuture = null
+    }
+
+    private fun isCurrent(gen: Long): Boolean =
+        activeGeneration.get() == gen && VpnEngineManager.isCurrentGeneration(gen)
+
+    private fun stopSelfIfCurrent(gen: Long) {
+        if (isCurrent(gen)) {
+            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+            stopSelf()
         }
     }
 
     override fun onRevoke() {
-        VpnEngineManager.appendLog("VPN permission revoked by system")
+        val gen = activeGeneration.get()
+        VpnEngineManager.appendLog("VPN permission revoked by system", gen)
         VpnEngineManager.recordPermissionDenied()
-        stopConnection()
+        activeGeneration.incrementAndGet()
+        teardownActiveRunner(updateEngineDisconnected = true)
         super.onRevoke()
     }
 
     override fun onDestroy() {
-        stopConnection()
+        activeGeneration.incrementAndGet()
+        teardownActiveRunner(updateEngineDisconnected = true)
+        runCatching { watchdogExecutor.shutdownNow() }
         super.onDestroy()
     }
 
@@ -164,12 +233,7 @@ class MikrotekVpnService : VpnService() {
         ensureNotificationChannel()
         val notification = buildNotification(title, detail)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
@@ -178,53 +242,50 @@ class MikrotekVpnService : VpnService() {
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java) ?: return
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Built-in VPN",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Mikrotek Manager built-in OpenVPN status"
-                setShowBadge(false)
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Mikrotek Built-in VPN",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Embedded OpenVPN 3 tunnel for remote MikroTik management"
+                }
+                manager.createNotificationChannel(channel)
             }
-            manager.createNotificationChannel(channel)
         }
     }
 
     private fun buildNotification(title: String, detail: String): Notification {
-        val openIntent = PendingIntent.getActivity(
-            this,
-            1,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
+        val openIntent = Intent(this, MainActivity::class.java)
+        val pendingOpen = PendingIntent.getActivity(
+            this, 0, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        val stopIntent = PendingIntent.getService(
-            this,
-            2,
-            Intent(this, MikrotekVpnService::class.java).apply { action = ACTION_STOP },
+        val stopIntent = Intent(this, MikrotekVpnService::class.java).apply { action = ACTION_STOP }
+        val pendingStop = PendingIntent.getService(
+            this, 1, stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle(title)
-            .setContentText(detail.ifBlank { "Mikrotek Manager OpenVPN" })
+            .setContentText(detail.ifBlank { "Mikrotek Manager" })
             .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(openIntent)
-            .addAction(0, "Disconnect / قطع", stopIntent)
+            .setContentIntent(pendingOpen)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disconnect", pendingStop)
             .build()
     }
 
     private class Ovpn3Runner(
         private val service: MikrotekVpnService,
+        private val generation: Long,
         private val profileContent: String,
         private val vpnUsername: String,
         private val vpnPassword: String
     ) : ClientAPI_OpenVPNClient() {
 
+        private val aborted = AtomicBoolean(false)
         private var tunMtu: Int = 1500
         private val addresses = mutableListOf<Pair<String, Int>>()
         private val routes = mutableListOf<Pair<String, Int>>()
@@ -232,13 +293,22 @@ class MikrotekVpnService : VpnService() {
         private val dnsServers = mutableListOf<String>()
         private var searchDomain: String? = null
         private var sessionName: String = "Mikrotek Manager VPN"
+
+        @Volatile
         private var tunPfd: ParcelFileDescriptor? = null
 
+        fun markAborted() {
+            aborted.set(true)
+        }
+
+        fun isAborted(): Boolean = aborted.get()
+
         fun runSession() {
-            VpnEngineManager.updateStep(0)
+            if (!service.isCurrent(generation) || aborted.get()) return
+            VpnEngineManager.updateStep(0, generation)
             val config = ClientAPI_Config().apply {
                 content = profileContent
-                tunPersist = true
+                tunPersist = false
                 info = true
                 allowLocalLanAccess = true
                 retryOnAuthFailed = false
@@ -249,7 +319,7 @@ class MikrotekVpnService : VpnService() {
 
             val eval = eval_config(config)
             if (eval.error) {
-                VpnEngineManager.updateError("Config parse error: ${eval.message}", "CONFIG_ERROR")
+                VpnEngineManager.updateError("Config parse error: ${eval.message}", "CONFIG_ERROR", generation)
                 return
             }
 
@@ -261,16 +331,17 @@ class MikrotekVpnService : VpnService() {
                 }
                 val credStatus = provide_creds(creds)
                 if (credStatus.error) {
-                    VpnEngineManager.updateError("Credentials error: ${credStatus.message}", "AUTH_FAILED")
+                    VpnEngineManager.updateError("Credentials error: ${credStatus.message}", "AUTH_FAILED", generation)
                     return
                 }
             }
 
-            VpnEngineManager.updateStep(1)
+            if (!service.isCurrent(generation) || aborted.get()) return
+            VpnEngineManager.updateStep(1, generation)
             val status = connect()
-            if (status.error && !service.stopping.get()) {
+            if (status.error && service.isCurrent(generation) && !aborted.get()) {
                 val raw = status.message.ifBlank { status.status }
-                VpnEngineManager.updateError(raw, status.status)
+                VpnEngineManager.updateError(raw, status.status, generation)
             }
             closeTun()
         }
@@ -288,27 +359,26 @@ class MikrotekVpnService : VpnService() {
         override fun tun_builder_set_layer(layer: Int): Boolean = layer == 3
         override fun tun_builder_set_remote_address(address: String, ipv6: Boolean): Boolean = true
         override fun tun_builder_set_mtu(mtu: Int): Boolean {
-            if (mtu in 576..9000) tunMtu = mtu
+            if (mtu in 1280..9000) tunMtu = mtu
             return true
         }
         override fun tun_builder_set_session_name(name: String): Boolean {
             if (name.isNotBlank()) sessionName = name
             return true
         }
-        override fun tun_builder_add_address(address: String, prefixLength: Int, gateway: String?, ipv6: Boolean, net30: Boolean): Boolean {
-            if (!ipv6) {
-                addresses += address to prefixLength
-                VpnEngineManager.updateAssignedIp(address)
+        override fun tun_builder_add_address(address: String, prefix_length: Int, gateway: String?, ipv6: Boolean, net30: Boolean): Boolean {
+            if (!ipv6 && address.isNotBlank()) {
+                addresses += address to prefix_length
+                VpnEngineManager.updateAssignedIp(address, generation)
             }
             return true
         }
-        override fun tun_builder_add_route(address: String, prefixLength: Int, metric: Int, ipv6: Boolean): Boolean {
-            if (address == "remote_host" || ipv6) return true
-            routes += address to prefixLength
+        override fun tun_builder_add_route(address: String, prefix_length: Int, metric: Int, ipv6: Boolean): Boolean {
+            if (!ipv6 && address.isNotBlank()) routes += address to prefix_length
             return true
         }
-        override fun tun_builder_exclude_route(address: String, prefixLength: Int, metric: Int, ipv6: Boolean): Boolean {
-            if (!ipv6) excludedRoutes += address to prefixLength
+        override fun tun_builder_exclude_route(address: String, prefix_length: Int, metric: Int, ipv6: Boolean): Boolean {
+            if (!ipv6 && address.isNotBlank()) excludedRoutes += address to prefix_length
             return true
         }
         override fun tun_builder_add_dns_server(address: String, ipv6: Boolean): Boolean {
@@ -325,6 +395,7 @@ class MikrotekVpnService : VpnService() {
         }
 
         override fun tun_builder_establish(): Int {
+            if (!service.isCurrent(generation) || aborted.get()) return -1
             closeTun()
             val builder = service.Builder()
                 .setSession(sessionName)
@@ -351,49 +422,53 @@ class MikrotekVpnService : VpnService() {
         override fun pause_on_connection_timeout(): Boolean = false
 
         override fun log(arg0: ClientAPI_LogInfo?) {
+            if (!service.isCurrent(generation) || aborted.get()) return
             val text = arg0?.text?.trimEnd() ?: return
-            if (text.isNotBlank()) VpnEngineManager.appendLog(text)
+            if (text.isNotBlank()) VpnEngineManager.appendLog(text, generation)
         }
 
         override fun event(event: ClientAPI_Event?) {
+            if (!service.isCurrent(generation) || aborted.get()) return
             val name = event?.name ?: return
             val info = event.info.orEmpty()
-            VpnEngineManager.appendLog("EVENT $name${if (info.isNotBlank()) ": $info" else ""}")
+            VpnEngineManager.appendLog("EVENT $name${if (info.isNotBlank()) ": $info" else ""}", generation)
 
             when (name) {
                 "RESOLVE", "WAIT", "CONNECTING", "RECONNECTING" -> {
-                    VpnEngineManager.updateState(VpnConnectionState.CONNECTING)
-                    VpnEngineManager.updateStep(1)
+                    VpnEngineManager.updateState(VpnConnectionState.CONNECTING, generation)
+                    VpnEngineManager.updateStep(1, generation)
                     service.updateNotification("VPN Connecting...", service.serverLabel)
                 }
                 "GET_CONFIG", "AUTH" -> {
-                    VpnEngineManager.updateState(VpnConnectionState.CONNECTING)
-                    VpnEngineManager.updateStep(2)
+                    VpnEngineManager.updateState(VpnConnectionState.CONNECTING, generation)
+                    VpnEngineManager.updateStep(2, generation)
                 }
                 "ASSIGN_IP", "ADD_ROUTES" -> {
-                    VpnEngineManager.updateState(VpnConnectionState.CONNECTING)
-                    VpnEngineManager.updateStep(3)
+                    VpnEngineManager.updateState(VpnConnectionState.CONNECTING, generation)
+                    VpnEngineManager.updateStep(3, generation)
                 }
                 "CONNECTED" -> {
-                    VpnEngineManager.updateState(VpnConnectionState.CONNECTED)
+                    service.cancelWatchdog()
+                    VpnEngineManager.updateState(VpnConnectionState.CONNECTED, generation)
                     val ip = VpnEngineManager.assignedIp.value
                     val detail = if (!ip.isNullOrBlank()) "${service.serverLabel} ($ip)" else service.serverLabel
                     service.updateNotification("VPN ON — Mikrotek Manager", detail)
                 }
                 "DISCONNECTED" -> {
-                    if (!service.stopping.get() && VpnEngineManager.state.value != VpnConnectionState.ERROR) {
-                        VpnEngineManager.updateState(VpnConnectionState.DISCONNECTED)
+                    if (service.isCurrent(generation) && !aborted.get() && VpnEngineManager.state.value != VpnConnectionState.ERROR) {
+                        VpnEngineManager.updateState(VpnConnectionState.DISCONNECTED, generation)
                     }
                 }
                 "AUTH_FAILED", "CERT_VERIFY_FAIL", "CONNECTION_TIMEOUT", "TRANSPORT_ERROR", "CLIENT_HALT", "TUN_SETUP_FAILED", "RESOLVE_ERROR" -> {
-                    if (!service.stopping.get()) {
-                        VpnEngineManager.updateError(info.ifBlank { name }, name)
+                    if (service.isCurrent(generation) && !aborted.get()) {
+                        service.cancelWatchdog()
+                        VpnEngineManager.updateError(info.ifBlank { name }, name, generation)
                     }
                 }
             }
         }
 
-        private fun closeTun() {
+        fun closeTun() {
             runCatching { tunPfd?.close() }
             tunPfd = null
         }
