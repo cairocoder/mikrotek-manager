@@ -157,7 +157,7 @@ data class AppStrings(
 
         val AR = AppStrings(
             language = AppLanguage.AR,
-            appTitle = "Mikrotek Manager",
+            appTitle = "MikroGuard",
             tabRequests = "الطلبات",
             tabDevices = "الأجهزة",
             tabBlocked = "المرفوضة",
@@ -292,7 +292,7 @@ data class AppStrings(
 
         val EN = AppStrings(
             language = AppLanguage.EN,
-            appTitle = "Mikrotek Manager",
+            appTitle = "MikroGuard",
             tabRequests = "Requests",
             tabDevices = "Devices",
             tabBlocked = "Blocked",

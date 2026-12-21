@@ -1,12 +1,22 @@
-# Mikrotek Manager — v1.5.0
+# MikroGuard — v1.5.1
+
+> **MikroGuard** is the new name of *Mikrotek Manager* (same app, same package `com.cairocoder.mikrotekmanager`).
 
 A modern, bilingual (**Arabic RTL / English LTR**) Android app for managing your home **MikroTik RouterOS 7** network — device approval/blocking, live speed & data quotas, parental controls, real-time new-device alerts, and a **built-in native OpenVPN 3 (`libovpn3.so`) client** for 1-tap remote management over 4G/5G.
 
-**Latest Release:** [v1.5.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
+**Latest Release:** [v1.5.1 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
 
 ---
 
-## What's New in v1.5.0
+## What's New in v1.5.1
+
+- **New Name & Brand: MikroGuard** — the app is now called **MikroGuard** on your home screen, in the top bar, the Setup Wizard, and in VPN / new-device notifications. Your existing install upgrades in place via OTA with all settings and VPN configuration preserved.
+- **New Launcher Icon:** A router with a protective shield inside a radar ring and three orbiting device nodes, delivered as an Android Adaptive Icon (safe-zone scaled so nothing is clipped on circle, squircle, or rounded-square launchers) plus legacy and round icons for every density.
+- **New About Section (`حول التطبيق` / `About`)** in **Settings**, showing the MikroGuard logo, version, **Developed by Said Abdul Aziem**, and clickable links to Email (`cairocoder@gmail.com`), Website (`cairocoder.com`), Facebook, LinkedIn, and X (`cairocoder`).
+
+---
+
+## Previous Highlights (v1.5.0)
 
 - **Dedicated In-App Analytics Tab (`إحصائيات` / `Analytics`):** Filter per-device and total data consumption across any custom **From Date → To Date** range using Material 3 date pickers, plus 1-tap quick presets (`Today`, `Yesterday`, `7 Days`, `30 Days`, `This Month`).
 - **Total Summary & Interactive Daily Bar Chart:** Hero card displaying Total Consumption, Download/Upload breakdown, Active Devices count, and Daily Average, paired with a tap-to-inspect daily bar chart.
@@ -53,6 +63,13 @@ Release signing uses environment variables (`MIKROTEK_KEYSTORE_PATH`, `MIKROTEK_
 
 ## نبذة سريعة (بالعربية)
 
+**MikroGuard** هو الاسم الجديد لتطبيق *Mikrotek Manager*.
+
+### ما الجديد في v1.5.1
+- **اسم وهوية جديدة: MikroGuard** — يظهر الاسم الجديد على الشاشة الرئيسية وفي الشريط العلوي ومعالج الإعداد وإشعارات الـ VPN والأجهزة الجديدة، مع التحديث فوق النسخة الحالية بدون فقدان أي إعدادات.
+- **أيقونة جديدة** على شكل راوتر بدرع حماية داخل حلقة رادار وحولها ثلاث أجهزة، بمقاسات Adaptive Icon مظبوطة لا تُقص على أي شكل أيقونة.
+- **قسم جديد «حول التطبيق»** في **الإعدادات** يعرض شعار MikroGuard والإصدار، و**تطوير: Said Abdul Aziem**، وروابط قابلة للضغط: البريد `cairocoder@gmail.com`، الموقع `cairocoder.com`، وفيسبوك ولينكدإن و X.
+
 تطبيق أندرويد مجاني ومفتوح المصدر لإدارة راوتر **MikroTik RouterOS 7** المنزلي بسهولة بالعربية والإنجليزية:
 
 - **موافقة وحظر الأجهزة الجديدة** بضغطة واحدة مع إشعارات فورية تحتوي على زري **قبول / رفض** مباشرة من الإشعار.
@@ -63,4 +80,12 @@ Release signing uses environment variables (`MIKROTEK_KEYSTORE_PATH`, `MIKROTEK_
 
 اقرأ [الدليل العربي الكامل](docs/GUIDE-AR.md) للشرح بالتفصيل.
 
+**تطوير: Said Abdul Aziem** · [cairocoder.com](https://cairocoder.com) · [البريد](mailto:cairocoder@gmail.com) · [Facebook](https://facebook.com/cairocoder) · [LinkedIn](https://linkedin.com/in/cairocoder) · [X](https://x.com/cairocoder)
+
 </div>
+
+---
+
+## Developer
+
+**Developed by Said Abdul Aziem** · [cairocoder.com](https://cairocoder.com) · [Email](mailto:cairocoder@gmail.com) · [Facebook](https://facebook.com/cairocoder) · [LinkedIn](https://linkedin.com/in/cairocoder) · [X](https://x.com/cairocoder)

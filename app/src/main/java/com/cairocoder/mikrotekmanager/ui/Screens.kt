@@ -734,7 +734,10 @@ fun SettingsScreen(
             }
         }
 
-        // 6. Collapsible Advanced Settings (Hidden by Default)
+        // 6. About MikroGuard (developer credit & links)
+        AboutSection()
+
+        // 7. Collapsible Advanced Settings (Hidden by Default)
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),

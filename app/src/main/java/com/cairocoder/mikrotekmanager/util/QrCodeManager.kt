@@ -72,7 +72,7 @@ object QrCodeManager {
         val encoded = when {
             trimmed.startsWith(SCHEME_PREFIX) -> trimmed.removePrefix(SCHEME_PREFIX)
             trimmed.startsWith("{") -> null
-            else -> throw IllegalArgumentException("Invalid Mikrotek QR config format")
+            else -> throw IllegalArgumentException("Invalid MikroGuard QR config format")
         }
         val jsonText = if (encoded != null) {
             String(Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8)

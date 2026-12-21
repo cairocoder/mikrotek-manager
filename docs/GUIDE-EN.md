@@ -1,4 +1,12 @@
-# Mikrotek Manager User Guide — v1.5.0
+# MikroGuard User Guide — v1.5.1
+
+**MikroGuard** is the new name of *Mikrotek Manager* (same app and package; it updates over your current install without losing settings).
+
+## What's New in v1.5.1
+- **New name: MikroGuard** on the home screen, top app bar, Setup Wizard, and VPN / new-device notifications.
+- **New icon:** a router with a protective shield inside a radar ring, surrounded by network devices.
+- **About section:** open **Settings** and scroll to the **About** card to see the MikroGuard logo and version, **Developed by Said Abdul Aziem**, and clickable links to Email ([cairocoder@gmail.com](mailto:cairocoder@gmail.com)), Website ([cairocoder.com](https://cairocoder.com)), [Facebook](https://facebook.com/cairocoder), [LinkedIn](https://linkedin.com/in/cairocoder), and [X](https://x.com/cairocoder).
+
 
 ## What's New in v1.5.0
 - **Dedicated In-App Analytics Tab:** Filter per-device and total network consumption by **From Date → To Date** with quick presets (`Today`, `Yesterday`, `7 Days`, `30 Days`, `This Month`).
@@ -34,3 +42,7 @@ Tap any approved device to open its control sheet:
 - **New Device Notifications:** Receive instant alerts with inline **Allow / Block** buttons directly in the notification shade.
 - **QR Code Share & Import:** Share your config from Settings (passwords excluded by default) and import on another phone from a QR screenshot or pasted config code.
 - **In-App Updates:** Automatically checks `cairocoder/mikrotek-manager` Releases and downloads/installs updates directly via Android `FileProvider`.
+
+## 5. About
+- Go to **Settings → About** to see the installed MikroGuard version and developer contact links.
+- **Developed by Said Abdul Aziem** · [cairocoder.com](https://cairocoder.com) · [Email](mailto:cairocoder@gmail.com) · [Facebook](https://facebook.com/cairocoder) · [LinkedIn](https://linkedin.com/in/cairocoder) · [X](https://x.com/cairocoder)

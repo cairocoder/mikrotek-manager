@@ -228,7 +228,7 @@ fun AnalyticsScreen(
                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/csv"
                             putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, "Mikrotek Usage ${report.fromDate}..${report.toDate}")
+                            putExtra(Intent.EXTRA_SUBJECT, "MikroGuard Usage ${report.fromDate}..${report.toDate}")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         context.startActivity(Intent.createChooser(shareIntent, strings.analyticsExportCsv))

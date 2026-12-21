@@ -24,7 +24,7 @@ object VpnSessionFormatter {
     fun formatErrorForCopy(session: VpnConnectionSession, lang: AppLanguage): String {
         val err = session.friendlyError ?: return ""
         return buildString {
-            appendLine("Mikrotek Manager — VPN Error (Attempt #${session.id})")
+            appendLine("MikroGuard — VPN Error (Attempt #${session.id})")
             appendLine("Server: ${session.serverLabel.ifBlank { "N/A" }}")
             appendLine("Time: ${headerFormat.format(Date(session.startedAtMillis))}")
             appendLine(err.formatForCopy(lang))
@@ -32,7 +32,7 @@ object VpnSessionFormatter {
     }
 
     fun formatSessionForCopy(session: VpnConnectionSession, lang: AppLanguage): String = buildString {
-        appendLine("=== Mikrotek Manager — VPN Attempt #${session.id} (${session.status.name}) ===")
+        appendLine("=== MikroGuard — VPN Attempt #${session.id} (${session.status.name}) ===")
         appendLine("Server: ${session.serverLabel.ifBlank { "N/A" }} | Started: ${headerFormat.format(Date(session.startedAtMillis))}")
         session.friendlyError?.let { err ->
             appendLine(err.formatForCopy(lang))

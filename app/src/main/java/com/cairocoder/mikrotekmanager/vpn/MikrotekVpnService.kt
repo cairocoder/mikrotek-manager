@@ -242,10 +242,11 @@ class MikrotekVpnService : VpnService() {
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java) ?: return
-            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            run {
+                // Re-creating an existing channel updates its user-visible name (rebrand to MikroGuard).
                 val channel = NotificationChannel(
                     CHANNEL_ID,
-                    "Mikrotek Built-in VPN",
+                    "MikroGuard Built-in VPN",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
                     description = "Embedded OpenVPN 3 tunnel for remote MikroTik management"
@@ -270,7 +271,7 @@ class MikrotekVpnService : VpnService() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle(title)
-            .setContentText(detail.ifBlank { "Mikrotek Manager" })
+            .setContentText(detail.ifBlank { "MikroGuard" })
             .setOngoing(true)
             .setContentIntent(pendingOpen)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disconnect", pendingStop)
@@ -292,7 +293,7 @@ class MikrotekVpnService : VpnService() {
         private val excludedRoutes = mutableListOf<Pair<String, Int>>()
         private val dnsServers = mutableListOf<String>()
         private var searchDomain: String? = null
-        private var sessionName: String = "Mikrotek Manager VPN"
+        private var sessionName: String = "MikroGuard VPN"
 
         @Volatile
         private var tunPfd: ParcelFileDescriptor? = null
@@ -452,7 +453,7 @@ class MikrotekVpnService : VpnService() {
                     VpnEngineManager.updateState(VpnConnectionState.CONNECTED, generation)
                     val ip = VpnEngineManager.assignedIp.value
                     val detail = if (!ip.isNullOrBlank()) "${service.serverLabel} ($ip)" else service.serverLabel
-                    service.updateNotification("VPN ON — Mikrotek Manager", detail)
+                    service.updateNotification("VPN ON — MikroGuard", detail)
                 }
                 "DISCONNECTED" -> {
                     if (service.isCurrent(generation) && !aborted.get() && VpnEngineManager.state.value != VpnConnectionState.ERROR) {
