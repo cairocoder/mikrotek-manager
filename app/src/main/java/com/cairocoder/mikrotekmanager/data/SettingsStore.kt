@@ -188,6 +188,13 @@ class SettingsStore(context: Context) {
         return updated
     }
 
+    fun loadVpnManuallyDisconnected(): Boolean =
+        prefs.getBoolean("vpn_manually_disconnected", false)
+
+    fun saveVpnManuallyDisconnected(disconnected: Boolean) {
+        prefs.edit().putBoolean("vpn_manually_disconnected", disconnected).apply()
+    }
+
     fun clearVpnConfig() {
         prefs.edit()
             .remove("vpn_profile_content")
@@ -200,6 +207,7 @@ class SettingsStore(context: Context) {
             .remove("vpn_ca_pem")
             .remove("vpn_wan_ip_hint")
             .remove("vpn_configured_at")
+            .putBoolean("vpn_manually_disconnected", false)
             .apply()
     }
 }

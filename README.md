@@ -1,12 +1,20 @@
-# MikroGuard — v1.7.0
+# MikroGuard — v1.8.0
 
 > **MikroGuard** is the new name of *Mikrotek Manager* (same app, same package `com.cairocoder.mikrotekmanager`).
 
 A modern, bilingual (**Arabic RTL / English LTR**) Android app for managing your home **MikroTik RouterOS 7** network — device approval/blocking, live speed & data quotas, parental controls, real-time new-device alerts, and a **built-in native OpenVPN 3 (`libovpn3.so`) client** for 1-tap remote management over 4G/5G.
 
-**Latest Release:** [v1.7.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
+**Latest Release:** [v1.8.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
 
 ---
+
+## What's New in v1.8.0
+
+- **Friendly Home-Network UI Redesign:** Calm warm luxury palette (`#FAF9F5` background, crisp white rounded cards, Deep Navy `#12274A` primary, Warm Gold `#C89B3C` accents, Mint `#1F8A65` & Coral `#C94A4A` status indicators) with sleek Navy Dark Mode.
+- **Custom 16-Icon Duotone Vector System:** Hand-crafted duotone icons (`MikroGuardDuotoneIcon`) across Bottom Navigation, Home quick shortcuts, and controls — crisp outline when inactive, solid Deep Navy fill with Warm Gold accent when active.
+- **Calm Home Overview & Progressive Disclosure:** Deep Navy Home Hero status card, 1-tap Quick Family Shortcuts (Study Mode, Safe +18, Groups, VPN), warm gold Pending Device cards with friendly **Allow / Block** actions, 1-tap **Pause / Resume** directly on Device cards, and raw technical metadata (IP, MAC, DNS `1.1.1.3`, OUI lookup) tucked cleanly inside a collapsible **Technical Details (Advanced)** section.
+- **VPN Manual Disconnect Fix:** Persists `vpnManuallyDisconnected` in `SettingsStore`, gates `refresh()` and `ConnectivityManager.NetworkCallback` via `VpnAutoConnectPolicy`, and uses `START_NOT_STICKY` in `MikrotekVpnService` so turning VPN OFF stays OFF until you explicitly turn it back ON.
+- **Self-Hosted OTA Auto-Update (+ GitHub Fallback):** Checks [mikroguard.cairocoder.com/releases/latest.json](https://mikroguard.cairocoder.com/releases/latest.json) first for fast direct updates, falling back automatically to GitHub Releases if unreachable.
 
 ## What's New in v1.7.0
 

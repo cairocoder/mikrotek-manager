@@ -96,7 +96,7 @@ class MikrotekVpnService : VpnService() {
 
                 startForegroundCompat("VPN Connecting...", serverLabel)
                 startConnection(profile, username, password, gen)
-                return START_STICKY
+                return START_NOT_STICKY
             }
             else -> {
                 stopSelf()

@@ -81,6 +81,10 @@ import com.cairocoder.mikrotekmanager.ui.ConnectionBadge
 import com.cairocoder.mikrotekmanager.ui.DeviceDetailSheet
 import com.cairocoder.mikrotekmanager.ui.DevicesScreen
 import com.cairocoder.mikrotekmanager.ui.MainViewModel
+import com.cairocoder.mikrotekmanager.ui.MikroGuardDuotoneIcon
+import com.cairocoder.mikrotekmanager.ui.MikroGuardIcon
+import com.cairocoder.mikrotekmanager.ui.WarmGold
+import com.cairocoder.mikrotekmanager.ui.WarmGoldSoft
 import com.cairocoder.mikrotekmanager.ui.MikrotekTheme
 import com.cairocoder.mikrotekmanager.ui.PendingScreen
 import com.cairocoder.mikrotekmanager.ui.QrImportDialog
@@ -226,7 +230,12 @@ private fun MikrotekApp(vm: MainViewModel) {
                     actions = {
                         ConnectionBadge(status = state.routerBadgeStatus)
                         IconButton(onClick = { showActivityTimeline = true }) {
-                            Icon(Icons.Default.History, contentDescription = if (strings.isArabic) "سجل النشاط" else "Activity")
+                            MikroGuardDuotoneIcon(
+                                icon = MikroGuardIcon.ActivityLog,
+                                active = showActivityTimeline,
+                                size = 22.dp,
+                                contentDescription = if (strings.isArabic) "سجل النشاط" else "Activity"
+                            )
                         }
                         IconButton(onClick = { vm.refresh(silent = false) }) {
                             if (state.isLoading) {
@@ -240,43 +249,48 @@ private fun MikrotekApp(vm: MainViewModel) {
                 )
             },
             bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp
+                ) {
                     NavigationBarItem(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
                         icon = {
                             BadgedBox(badge = {
                                 if (state.pendingDevices.isNotEmpty()) {
-                                    Badge { Text(state.pendingDevices.size.toString()) }
+                                    Badge(containerColor = WarmGold, contentColor = Color.White) {
+                                        Text(state.pendingDevices.size.toString())
+                                    }
                                 }
                             }) {
-                                Icon(Icons.Default.HourglassTop, contentDescription = null)
+                                MikroGuardDuotoneIcon(MikroGuardIcon.Home, active = selectedTab == 0, size = 24.dp)
                             }
                         },
-                        label = { Text(strings.tabRequests, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        label = { Text(if (strings.isArabic) "الرئيسية" else "Home", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        icon = { Icon(Icons.Default.Devices, contentDescription = null) },
+                        icon = { MikroGuardDuotoneIcon(MikroGuardIcon.Devices, active = selectedTab == 1, size = 24.dp) },
                         label = { Text(strings.tabDevices, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
-                        icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
+                        icon = { MikroGuardDuotoneIcon(MikroGuardIcon.Insights, active = selectedTab == 2, size = 24.dp) },
                         label = { Text(strings.tabAnalytics, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 3,
                         onClick = { selectedTab = 3 },
-                        icon = { Icon(Icons.Default.Block, contentDescription = null) },
+                        icon = { MikroGuardDuotoneIcon(MikroGuardIcon.PauseWifi, active = selectedTab == 3, size = 24.dp) },
                         label = { Text(strings.tabBlocked, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 4,
                         onClick = { selectedTab = 4 },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                        icon = { MikroGuardDuotoneIcon(MikroGuardIcon.Settings, active = selectedTab == 4, size = 24.dp) },
                         label = { Text(strings.tabSettings, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                 }
@@ -370,14 +384,20 @@ private fun MikrotekApp(vm: MainViewModel) {
                             state = state,
                             onApprove = vm::approveDevice,
                             onReject = vm::rejectDevice,
-                            onSwitchTab = { selectedTab = it }
+                            onSwitchTab = { selectedTab = it },
+                            onOpenCategoryManager = { showCategoryManager = true },
+                            onPauseCategory = { cat, pause -> vm.pauseCategoryDevices(cat, pause) },
+                            onApplyCategory = vm::applyCategoryToAllDevices,
+                            onToggleVpn = vm::toggleVpn
                         )
                         1 -> DevicesScreen(
                             state = state,
                             onSearchChange = vm::setSearchQuery,
                             onSelectDevice = { vm.selectDevice(it.ip) },
                             onSelectCategoryFilter = vm::selectDeviceCategoryFilter,
-                            onOpenCategoryManager = { showCategoryManager = true }
+                            onOpenCategoryManager = { showCategoryManager = true },
+                            onQuickPauseDevice = { dev -> vm.pauseDevice(dev, "1h") },
+                            onQuickResumeDevice = vm::resumeDevice
                         )
                         2 -> AnalyticsScreen(
                             state = state,

@@ -15,83 +15,178 @@ import java.util.concurrent.TimeUnit
 data class OtaReleaseInfo(
     val tagName: String,
     val versionName: String,
-    val title: String,
     val releaseNotes: String,
     val apkDownloadUrl: String,
-    val htmlUrl: String,
-    val apkSizeBytes: Long
+    val apkSizeBytes: Long,
+    val versionCode: Int = 0,
+    val notesAr: String = "",
+    val notesEn: String = "",
+    val md5: String = "",
+    val source: String = "mikroguard.cairocoder.com"
+)
+
+data class ManifestParseResult(
+    val valid: Boolean,
+    val update: OtaReleaseInfo? = null
 )
 
 object OtaUpdateManager {
 
-    private const val LATEST_RELEASE_URL = "https://api.github.com/repos/cairocoder/mikrotek-manager/releases/latest"
+    const val SELF_HOSTED_MANIFEST_URL = "https://mikroguard.cairocoder.com/releases/latest.json"
+    const val GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/cairocoder/mikrotek-manager/releases/latest"
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(8L, TimeUnit.SECONDS)
-        .readTimeout(30L, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(true)
         .build()
 
-    fun isNewerVersion(currentVersion: String, latestVersion: String): Boolean {
-        val cur = parseSemver(currentVersion)
-        val lat = parseSemver(latestVersion)
-        val len = maxOf(cur.size, lat.size)
+    fun isNewerVersion(current: String, remote: String): Boolean {
+        val r = remote.removePrefix("v").removePrefix("V").split(".").map { it.toIntOrNull() ?: 0 }
+        val c = current.removePrefix("v").removePrefix("V").split(".").map { it.toIntOrNull() ?: 0 }
+        val len = maxOf(r.size, c.size)
         for (i in 0 until len) {
-            val c = cur.getOrElse(i) { 0 }
-            val l = lat.getOrElse(i) { 0 }
-            if (l > c) return true
-            if (l < c) return false
+            val rv = r.getOrElse(i) { 0 }
+            val cv = c.getOrElse(i) { 0 }
+            if (rv > cv) return true
+            if (rv < cv) return false
         }
         return false
     }
 
-    internal fun parseSemver(raw: String): List<Int> {
-        val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore("-")
-        return clean.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+    /**
+     * Parses self-hosted `latest.json` from mikroguard.cairocoder.com.
+     * Returns `valid = true, update = null` when the payload is valid and already up-to-date.
+     * Returns `valid = false` when the payload is malformed so the caller can fall back to GitHub.
+     */
+    fun parseSelfHostedManifest(
+        jsonBody: String,
+        currentVersionName: String,
+        currentVersionCode: Int = 0
+    ): ManifestParseResult {
+        return runCatching {
+            val json = JSONObject(jsonBody)
+            val versionName = json.optString("versionName", "").trim().removePrefix("v").removePrefix("V")
+            val versionCode = json.optInt("versionCode", 0)
+            val apkUrl = json.optString("apkUrl", "").trim()
+            if (versionName.isBlank() || apkUrl.isBlank()) {
+                return ManifestParseResult(valid = false)
+            }
+            val newerByName = isNewerVersion(currentVersionName, versionName)
+            val newerByCode = currentVersionCode > 0 && versionCode > currentVersionCode
+            if (!newerByName && !newerByCode) {
+                return ManifestParseResult(valid = true, update = null)
+            }
+            val notesAr = json.optString("notesAr", "").trim()
+            val notesEn = json.optString("notesEn", "").trim()
+            val combinedNotes = when {
+                notesAr.isNotBlank() && notesEn.isNotBlank() -> notesAr
+                notesAr.isNotBlank() -> notesAr
+                else -> notesEn
+            }
+            ManifestParseResult(
+                valid = true,
+                update = OtaReleaseInfo(
+                    tagName = "v$versionName",
+                    versionName = versionName,
+                    releaseNotes = combinedNotes,
+                    apkDownloadUrl = apkUrl,
+                    apkSizeBytes = json.optLong("sizeBytes", 0L),
+                    versionCode = versionCode,
+                    notesAr = notesAr,
+                    notesEn = notesEn,
+                    md5 = json.optString("md5", "").trim(),
+                    source = "mikroguard.cairocoder.com"
+                )
+            )
+        }.getOrElse { ManifestParseResult(valid = false) }
     }
 
-    suspend fun checkLatestRelease(currentVersion: String): OtaReleaseInfo? = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url(LATEST_RELEASE_URL)
-            .header("User-Agent", "MikrotekManager/$currentVersion")
-            .header("Accept", "application/vnd.github+json")
-            .get()
-            .build()
-
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@withContext null
-            val body = resp.body?.string().orEmpty()
-            val json = JSONObject(body)
+    /**
+     * Parses GitHub Releases `/releases/latest` API response as fallback.
+     */
+    fun parseGithubRelease(
+        jsonBody: String,
+        currentVersionName: String
+    ): OtaReleaseInfo? {
+        return runCatching {
+            val json = JSONObject(jsonBody)
             val tag = json.optString("tag_name", "").trim()
-            if (tag.isBlank()) return@withContext null
-            val version = tag.removePrefix("v").removePrefix("V")
-            if (!isNewerVersion(currentVersion, version)) return@withContext null
-
-            val assets = json.optJSONArray("assets")
+            val versionName = tag.removePrefix("v").removePrefix("V")
+            if (versionName.isBlank() || !isNewerVersion(currentVersionName, versionName)) {
+                return null
+            }
+            val notes = json.optString("body", "").trim()
+            val assets = json.optJSONArray("assets") ?: return null
             var apkUrl = ""
             var apkSize = 0L
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
-                    val name = a.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = a.optString("browser_download_url", "")
-                        apkSize = a.optLong("size", 0L)
-                        break
-                    }
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name", "")
+                if (name.endsWith(".apk", ignoreCase = true)) {
+                    apkUrl = asset.optString("browser_download_url", "")
+                    apkSize = asset.optLong("size", 0L)
+                    break
                 }
             }
-            if (apkUrl.isBlank()) return@withContext null
-
+            if (apkUrl.isBlank()) return null
             OtaReleaseInfo(
                 tagName = tag,
-                versionName = version,
-                title = json.optString("name", tag),
-                releaseNotes = json.optString("body", ""),
+                versionName = versionName,
+                releaseNotes = notes,
                 apkDownloadUrl = apkUrl,
-                htmlUrl = json.optString("html_url", ""),
-                apkSizeBytes = apkSize
+                apkSizeBytes = apkSize,
+                source = "github.com"
             )
+        }.getOrNull()
+    }
+
+    /**
+     * Pure testable orchestrator: checks primary self-hosted manifest first,
+     * falling back to GitHub Releases only if primary fails or returns an invalid payload.
+     */
+    fun checkWithFetchers(
+        currentVersionName: String,
+        currentVersionCode: Int = 0,
+        fetchPrimary: () -> String?,
+        fetchGithubFallback: () -> String?
+    ): OtaReleaseInfo? {
+        val primaryBody = runCatching { fetchPrimary() }.getOrNull()
+        if (!primaryBody.isNullOrBlank()) {
+            val parsed = parseSelfHostedManifest(primaryBody, currentVersionName, currentVersionCode)
+            if (parsed.valid) {
+                return parsed.update
+            }
         }
+        val fallbackBody = runCatching { fetchGithubFallback() }.getOrNull()
+        if (!fallbackBody.isNullOrBlank()) {
+            return parseGithubRelease(fallbackBody, currentVersionName)
+        }
+        return null
+    }
+
+    private fun fetchUrlBody(url: String, acceptHeader: String = "application/json"): String? {
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", acceptHeader)
+            .header("User-Agent", "MikroGuard-Android")
+            .get()
+            .build()
+        return client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) null else resp.body?.string()
+        }
+    }
+
+    suspend fun checkLatestRelease(
+        currentVersionName: String,
+        currentVersionCode: Int = 0
+    ): OtaReleaseInfo? = withContext(Dispatchers.IO) {
+        checkWithFetchers(
+            currentVersionName = currentVersionName,
+            currentVersionCode = currentVersionCode,
+            fetchPrimary = { fetchUrlBody(SELF_HOSTED_MANIFEST_URL, "application/json") },
+            fetchGithubFallback = { fetchUrlBody(GITHUB_LATEST_RELEASE_URL, "application/vnd.github+json") }
+        )
     }
 
     suspend fun downloadApk(
@@ -100,11 +195,11 @@ object OtaUpdateManager {
         onProgress: (Float) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val targetFile = File(updatesDir, "MikrotekManager-${release.tagName}.apk")
+        val targetFile = File(updatesDir, "MikroGuard-${release.tagName}.apk")
 
         val req = Request.Builder()
             .url(release.apkDownloadUrl)
-            .header("User-Agent", "MikrotekManager")
+            .header("User-Agent", "MikroGuard-Android")
             .get()
             .build()
 

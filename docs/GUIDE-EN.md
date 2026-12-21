@@ -1,8 +1,8 @@
-# MikroGuard User Guide — v1.7.0
+# MikroGuard User Guide — v1.8.0
 
 **MikroGuard** is the new name of *Mikrotek Manager* (same app and package; it updates over your current install without losing settings).
 
-## What's New in v1.7.0
+## What's New in v1.8.0
 - **Animated Splash Screen:** Dark indigo cold-start theme with pulsing radar rings behind the MikroGuard icon while data loads in the background.
 - **Custom Device Categories & Analytics Filter:** Pre-seeded `Family`, `Kids`, `Guests`, `Friends`, and `Smart Home` groups (plus create/edit/delete custom groups), 1-tap group restrictions & Pause/Unpause All, and category-filtered Analytics + Usage by Category breakdown.
 - **Adult / +18 Safe DNS Filter & Custom Website Blocker:** Per-device & per-category Cloudflare Family (`1.1.1.3`) DNS enforcement with DoT (`TCP 853`) bypass blocking, plus custom domain blocking.

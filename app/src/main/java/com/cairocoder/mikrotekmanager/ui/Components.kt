@@ -1,6 +1,7 @@
 package com.cairocoder.mikrotekmanager.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +40,8 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
@@ -183,7 +186,8 @@ fun SummaryStatCard(
     Card(
         modifier = modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -261,6 +265,7 @@ fun DeviceDetailSheet(
         mutableStateOf(device.bedtimeSchedule?.endTime ?: "07:00")
     }
     var customSiteInput by remember(device.macAddress) { mutableStateOf("") }
+    var showTechnicalDetails by remember(device.macAddress) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -274,35 +279,60 @@ fun DeviceDetailSheet(
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(deviceTypeIcon(device.deviceType), contentDescription = null, tint = SkyBlue, modifier = Modifier.size(28.dp))
-                Column {
-                    Text(device.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        LtrText(device.ip, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
-                        LtrText(device.macAddress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
+            // Friendly Header (no raw IP/MAC clutter)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        color = if (device.isPaused) CoralBlocked.copy(alpha = 0.14f) else MintSafe.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Box(modifier = Modifier.padding(10.dp)) {
+                            Icon(
+                                deviceTypeIcon(device.deviceType),
+                                contentDescription = null,
+                                tint = if (device.isPaused) CoralBlocked else MintSafe,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
-                    val metaParts = buildList {
-                        if (device.vendorName.isNotBlank()) add(device.vendorName)
-                        if (device.osHint.isNotBlank()) add(device.osHint)
-                        if (device.isRandomizedMac) add(if (strings.isArabic) "MAC عشوائي (Private Wi-Fi)" else "Private Wi-Fi")
+                    Column {
+                        Text(device.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        val friendlySub = listOfNotNull(
+                            device.vendorName.takeIf { it.isNotBlank() },
+                            device.osHint.takeIf { it.isNotBlank() }
+                        ).joinToString(" • ")
+                        if (friendlySub.isNotBlank()) {
+                            Text(friendlySub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
-                    if (metaParts.isNotEmpty()) {
-                        Text(metaParts.joinToString(" • "), style = MaterialTheme.typography.labelSmall, color = SkyBlue)
-                    }
-                    device.approvedAtMillis?.let { ts ->
-                        Text(
-                            text = (if (strings.isArabic) "تمت الموافقة: " else "Approved: ") + TimestampFormatter.formatTimestamp(ts, strings.language),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                }
+                Surface(
+                    color = if (device.isOnline) MintSafe.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = if (device.isOnline) (if (strings.isArabic) "متصل" else "Online") else (if (strings.isArabic) "غير متصل" else "Offline"),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (device.isOnline) MintSafe else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
+            // Live Speed & Usage Summary
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(12.dp)
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
                     modifier = Modifier
@@ -316,7 +346,7 @@ fun DeviceDetailSheet(
                             "↓ ${Formatters.formatRateBps(device.downloadRateBps)}  ↑ ${Formatters.formatRateBps(device.uploadRateBps)}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = SkyBlue
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                     Column(horizontalAlignment = Alignment.End) {
@@ -330,266 +360,113 @@ fun DeviceDetailSheet(
                 }
             }
 
-            // 1. Device Type Icon Picker
-            Text(strings.deviceTypeTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            // 1. Primary Friendly Control: Pause / Resume Wi-Fi
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (device.isPaused) CoralBlocked.copy(alpha = 0.10f)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                ),
+                border = BorderStroke(1.dp, if (device.isPaused) CoralBlocked.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant)
             ) {
-                DeviceType.entries.forEach { type ->
-                    FilterChip(
-                        selected = device.deviceType == type,
-                        onClick = { onChangeDeviceType(type) },
-                        leadingIcon = { Icon(deviceTypeIcon(type), contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(type.label(strings.language), style = MaterialTheme.typography.labelSmall) }
-                    )
-                }
-            }
-
-            // 2. Rename Device
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it },
-                    label = { Text(strings.renameDevice) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Button(
-                    onClick = { onRename(nameInput) },
-                    enabled = nameInput.isNotBlank() && nameInput.trim() != device.displayName
-                ) {
-                    Text(strings.save)
-                }
-            }
-
-            val suggestedName = device.recommendedName(strings.isArabic)
-            if (!suggestedName.isNullOrBlank() && suggestedName != device.nickname) {
-                AssistChip(
-                    onClick = {
-                        nameInput = suggestedName
-                        onRename(suggestedName)
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(16.dp))
-                    },
-                    label = {
-                        Text(
-                            text = if (strings.isArabic) "اعتماد الاسم المقترح: $suggestedName" else "Use Suggested: $suggestedName",
-                            style = MaterialTheme.typography.labelSmall
-                        )
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MikroGuardDuotoneIcon(MikroGuardIcon.PauseWifi, active = device.isPaused, size = 22.dp)
+                        Text(strings.pauseInternetTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     }
-                )
-            }
-
-            if (device.macAddress.isNotBlank()) {
-                OutlinedButton(
-                    onClick = onLookupOnline,
-                    enabled = !isLookingUpOui && !device.isRandomizedMac,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isLookingUpOui) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = when {
-                            device.isRandomizedMac -> if (strings.isArabic) "MAC عشوائي (Private Wi-Fi)" else "Randomized MAC (Private Wi-Fi)"
-                            isLookingUpOui -> if (strings.isArabic) "جاري البحث أونلاين..." else "Looking up online..."
-                            else -> if (strings.isArabic) "بحث أونلاين عن نوع الجهاز" else "Lookup Device Online"
-                        },
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-
-            HorizontalDivider()
-
-            // 2b. Per-Device App & Category Blocker
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Default.Shield, contentDescription = null, tint = RoseRed, modifier = Modifier.size(18.dp))
-                Text(
-                    text = if (strings.isArabic) "حظر التطبيقات والفئات" else "App & Category Blocker",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Text(
-                text = if (strings.isArabic) "فئات سريعة" else "Quick Categories",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AppBlockCatalog.categories.forEach { category ->
-                    val isBlocked = AppBlockCatalog.isCategoryFullyBlocked(category, device.blockedApps)
-                    FilterChip(
-                        selected = isBlocked,
-                        enabled = !isActionRunning,
-                        onClick = { onToggleCategoryBlock(category.id, !isBlocked) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = RoseRed.copy(alpha = 0.2f),
-                            selectedLabelColor = RoseRed,
-                            selectedLeadingIconColor = RoseRed
-                        ),
-                        label = {
-                            Text(category.label(strings.language), style = MaterialTheme.typography.labelSmall)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (device.isPaused) {
+                            Button(
+                                onClick = onResumeDevice,
+                                enabled = !isActionRunning,
+                                colors = ButtonDefaults.buttonColors(containerColor = MintSafe, contentColor = Color.White),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(strings.resumeInternet)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onPauseDevice("1h") },
+                                enabled = !isActionRunning,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(strings.pause1h)
+                            }
+                            OutlinedButton(
+                                onClick = { onPauseDevice("2h") },
+                                enabled = !isActionRunning,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(strings.pause2h)
+                            }
                         }
-                    )
-                }
-            }
-            Text(
-                text = if (strings.isArabic) "تطبيقات محددة" else "Individual Apps",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AppBlockCatalog.apps.forEach { app ->
-                    val isBlocked = device.blockedApps.contains(app.id)
-                    FilterChip(
-                        selected = isBlocked,
-                        enabled = !isActionRunning,
-                        onClick = { onToggleAppBlock(app.id, !isBlocked) },
-                        leadingIcon = {
-                            Icon(appBlockIcon(app.id), contentDescription = null, modifier = Modifier.size(15.dp))
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = RoseRed.copy(alpha = 0.2f),
-                            selectedLabelColor = RoseRed,
-                            selectedLeadingIconColor = RoseRed
-                        ),
-                        label = {
-                            Text(app.label(strings.language), style = MaterialTheme.typography.labelSmall)
-                        }
-                    )
-                }
-            }
-            Text(
-                text = if (strings.isArabic) {
-                    "يتم حظر QUIC (UDP 443) تلقائياً لهذا الجهاز أثناء تفعيل حظر أي تطبيق لضمان عدم تجاوز الحظر."
-                } else {
-                    "QUIC (UDP 443) is automatically blocked for this device while any app block is active."
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            HorizontalDivider()
-
-            // 3. Data Quota (100 MB, 500 MB, 1 GB, 2 GB, 3 GB, 10 GB, Unlimited)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.DataUsage, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(18.dp))
-                    Text(strings.dataQuotaTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                }
-                if (device.quotaBytes > 0L) {
-                    TextButton(onClick = onResetQuota) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.resetQuota, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
 
-            if (device.quotaBytes > 0L) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        LtrText(
-                            "${Formatters.formatBytes(device.totalBytes)} / ${Formatters.formatBytes(device.quotaBytes)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (device.isQuotaExceeded) RoseRed else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            "${(device.quotaProgress * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (device.isQuotaExceeded) RoseRed else Emerald
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { device.quotaProgress },
-                        color = if (device.isQuotaExceeded) RoseRed else SkyBlue,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(CircleShape)
-                    )
-                }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            // 2. Family Safe Filter +18 (Human-friendly copy)
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (device.safeDnsEnabled) MintSafe.copy(alpha = 0.10f)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                ),
+                border = BorderStroke(1.dp, if (device.safeDnsEnabled) MintSafe.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant)
             ) {
-                DataQuotaPreset.entries.forEach { preset ->
-                    FilterChip(
-                        selected = device.quotaBytes == preset.bytes,
-                        onClick = { onSetDataQuota(preset) },
-                        label = { Text(preset.label(strings.language), style = MaterialTheme.typography.labelSmall) }
-                    )
-                }
-            }
-
-            HorizontalDivider()
-
-            // 4. Kids / Parental Control: Pause Internet
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Default.PauseCircle, contentDescription = null, tint = AmberWarn, modifier = Modifier.size(18.dp))
-                Text(strings.pauseInternetTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { onPauseDevice("1h") },
-                    modifier = Modifier.weight(1f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(strings.pause1h)
-                }
-                OutlinedButton(
-                    onClick = { onPauseDevice("2h") },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(strings.pause2h)
-                }
-                if (device.isPaused) {
-                    Button(
-                        onClick = onResumeDevice,
-                        colors = ButtonDefaults.buttonColors(containerColor = Emerald, contentColor = Color.White),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(strings.resumeInternet)
+                        MikroGuardDuotoneIcon(
+                            icon = MikroGuardIcon.SafePlus18,
+                            active = device.safeDnsEnabled,
+                            size = 24.dp
+                        )
+                        Column {
+                            Text(
+                                text = if (strings.isArabic) "حماية العائلة +18" else "Family Safe Filter +18",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (strings.isArabic) "يمنع المواقع الإباحية والمحتوى غير المناسب تلقائياً" else "Automatically blocks adult & inappropriate websites",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
+                    Switch(
+                        checked = device.safeDnsEnabled,
+                        enabled = !isActionRunning,
+                        onCheckedChange = onToggleSafeDns
+                    )
                 }
             }
 
-            HorizontalDivider()
-
-            // 4b. Device Group / Category Selector
+            // 3. Family Group / Category Selector
             if (categories.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.Group, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MikroGuardDuotoneIcon(MikroGuardIcon.FamilyGroups, active = device.categoryId != null, size = 20.dp)
                     Text(
-                        text = if (strings.isArabic) "المجموعة (التصنيف)" else "Device Group / Category",
+                        text = if (strings.isArabic) "مجموعة العائلة" else "Family Group",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
                 }
                 FlowRow(
@@ -609,7 +486,7 @@ fun DeviceDetailSheet(
                             onClick = { onAssignCategory(cat.id) },
                             label = { Text(cat.label(strings.language), style = MaterialTheme.typography.labelSmall) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = accent.copy(alpha = 0.22f),
+                                selectedContainerColor = accent.copy(alpha = 0.20f),
                                 selectedLabelColor = accent
                             )
                         )
@@ -618,108 +495,61 @@ fun DeviceDetailSheet(
                 HorizontalDivider()
             }
 
-            // 4c. Adult / +18 Content Filter (Safe DNS)
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (device.safeDnsEnabled) RoseRed.copy(alpha = 0.12f)
-                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+            // 4. 1-Tap App Blocker
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MikroGuardDuotoneIcon(MikroGuardIcon.AppBlocker, active = device.blockedApps.isNotEmpty(), size = 20.dp)
+                Text(
+                    text = if (strings.isArabic) "حظر التطبيقات" else "App Blocker",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
                 )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            Icons.Default.Security,
-                            contentDescription = null,
-                            tint = if (device.safeDnsEnabled) RoseRed else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Column {
-                            Text(
-                                text = if (strings.isArabic) "حظر المواقع الإباحية ومحتوى +18 (Safe DNS)" else "Block Adult & +18 Sites (Safe DNS)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (strings.isArabic) "تحويل DNS إجباري لـ Cloudflare Family (1.1.1.3) + قفل DoT" else "Forces Cloudflare Family 1.1.1.3 + blocks DoT bypass",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = device.safeDnsEnabled,
+                AppBlockCatalog.categories.forEach { category ->
+                    val isBlocked = AppBlockCatalog.isCategoryFullyBlocked(category, device.blockedApps)
+                    FilterChip(
+                        selected = isBlocked,
                         enabled = !isActionRunning,
-                        onCheckedChange = onToggleSafeDns
+                        onClick = { onToggleCategoryBlock(category.id, !isBlocked) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CoralBlocked.copy(alpha = 0.18f),
+                            selectedLabelColor = CoralBlocked,
+                            selectedLeadingIconColor = CoralBlocked
+                        ),
+                        label = { Text(category.label(strings.language), style = MaterialTheme.typography.labelSmall) }
                     )
                 }
             }
-
-            // 4d. Custom Blocked Websites
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Default.Public, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(18.dp))
-                Text(
-                    text = if (strings.isArabic) "حظر مواقع مخصصة" else "Custom Blocked Websites",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedTextField(
-                    value = customSiteInput,
-                    onValueChange = { customSiteInput = it },
-                    placeholder = { Text("reddit.com") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Button(
-                    onClick = {
-                        val normalized = SafeDnsAndWebBlock.normalizeDomain(customSiteInput)
-                        if (normalized != null) {
-                            onAddBlockedWebsite(normalized)
-                            customSiteInput = ""
-                        }
-                    },
-                    enabled = !isActionRunning && SafeDnsAndWebBlock.normalizeDomain(customSiteInput) != null
-                ) {
-                    Text(if (strings.isArabic) "حظر" else "Block")
-                }
-            }
-            if (device.customBlockedDomains.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    device.customBlockedDomains.forEach { dom ->
-                        InputChip(
-                            selected = true,
-                            onClick = { if (!isActionRunning) onRemoveBlockedWebsite(dom) },
-                            label = { LtrText(dom, style = MaterialTheme.typography.labelSmall) },
-                            trailingIcon = { Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                        )
-                    }
+                AppBlockCatalog.apps.forEach { app ->
+                    val isBlocked = device.blockedApps.contains(app.id)
+                    FilterChip(
+                        selected = isBlocked,
+                        enabled = !isActionRunning,
+                        onClick = { onToggleAppBlock(app.id, !isBlocked) },
+                        leadingIcon = { Icon(appBlockIcon(app.id), contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CoralBlocked.copy(alpha = 0.18f),
+                            selectedLabelColor = CoralBlocked,
+                            selectedLeadingIconColor = CoralBlocked
+                        ),
+                        label = { Text(app.label(strings.language), style = MaterialTheme.typography.labelSmall) }
+                    )
                 }
             }
 
             HorizontalDivider()
 
             // 5. Daily Bedtime Schedule
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Default.Bedtime, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(18.dp))
-                Text(strings.bedtimeTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MikroGuardDuotoneIcon(MikroGuardIcon.Bedtime, active = device.bedtimeSchedule != null, size = 20.dp)
+                Text(strings.bedtimeTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -749,6 +579,7 @@ fun DeviceDetailSheet(
             ) {
                 Button(
                     onClick = { onSetBedtime(bedtimeStart.trim(), bedtimeEnd.trim()) },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(strings.bedtimeEnable)
@@ -756,7 +587,8 @@ fun DeviceDetailSheet(
                 if (device.bedtimeSchedule != null) {
                     OutlinedButton(
                         onClick = onRemoveBedtime,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseRed),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralBlocked),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(strings.bedtimeDisable)
@@ -766,9 +598,251 @@ fun DeviceDetailSheet(
 
             HorizontalDivider()
 
+            // 6. Custom Blocked Websites
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MikroGuardDuotoneIcon(MikroGuardIcon.BlockSites, active = device.customBlockedDomains.isNotEmpty(), size = 20.dp)
+                Text(
+                    text = if (strings.isArabic) "حظر مواقع مخصصة" else "Block Specific Websites",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = customSiteInput,
+                    onValueChange = { customSiteInput = it },
+                    placeholder = { Text("reddit.com") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        val normalized = SafeDnsAndWebBlock.normalizeDomain(customSiteInput)
+                        if (normalized != null) {
+                            onAddBlockedWebsite(normalized)
+                            customSiteInput = ""
+                        }
+                    },
+                    enabled = !isActionRunning && SafeDnsAndWebBlock.normalizeDomain(customSiteInput) != null,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(if (strings.isArabic) "حظر" else "Block")
+                }
+            }
+            if (device.customBlockedDomains.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    device.customBlockedDomains.forEach { dom ->
+                        InputChip(
+                            selected = true,
+                            onClick = { if (!isActionRunning) onRemoveBlockedWebsite(dom) },
+                            label = { LtrText(dom, style = MaterialTheme.typography.labelSmall) },
+                            trailingIcon = { Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // 7. Data Quota
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MikroGuardDuotoneIcon(MikroGuardIcon.SpeedLimit, active = device.quotaBytes > 0L, size = 20.dp)
+                    Text(strings.dataQuotaTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                if (device.quotaBytes > 0L) {
+                    TextButton(onClick = onResetQuota) {
+                        Text(strings.resetQuota, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                DataQuotaPreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = device.quotaBytes == preset.bytes,
+                        onClick = { onSetDataQuota(preset) },
+                        label = { Text(preset.label(strings.language), style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            // 8. Rename & Device Icon
+            Text(strings.deviceTypeTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                DeviceType.entries.forEach { type ->
+                    FilterChip(
+                        selected = device.deviceType == type,
+                        onClick = { onChangeDeviceType(type) },
+                        leadingIcon = { Icon(deviceTypeIcon(type), contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(type.label(strings.language), style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text(strings.renameDevice) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = { onRename(nameInput) },
+                    enabled = nameInput.isNotBlank() && nameInput.trim() != device.displayName,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(strings.save)
+                }
+            }
+            val suggestedName = device.recommendedName(strings.isArabic)
+            if (!suggestedName.isNullOrBlank() && suggestedName != device.nickname) {
+                AssistChip(
+                    onClick = {
+                        nameInput = suggestedName
+                        onRename(suggestedName)
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = WarmGold, modifier = Modifier.size(16.dp))
+                    },
+                    label = {
+                        Text(
+                            text = if (strings.isArabic) "اعتماد الاسم المقترح: $suggestedName" else "Use Suggested: $suggestedName",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                )
+            }
+
+            // 9. Progressive Disclosure: Collapsible Technical Details (Collapsed by default)
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showTechnicalDetails = !showTechnicalDetails }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (strings.isArabic) "التفاصيل التقنية (للمتقدمين)" else "Technical Details (Advanced)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Icon(
+                            imageVector = if (showTechnicalDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (showTechnicalDetails) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .padding(bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("IP", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                LtrText(device.ip, style = MaterialTheme.typography.labelSmall, monospace = true)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("MAC", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                LtrText(device.macAddress.ifBlank { "-" }, style = MaterialTheme.typography.labelSmall, monospace = true)
+                            }
+                            if (device.isRandomizedMac) {
+                                Text(
+                                    text = if (strings.isArabic) "MAC عشوائي (Private Wi-Fi Address)" else "Randomized MAC (Private Wi-Fi Address)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WarmGold
+                                )
+                            }
+                            device.approvedAtMillis?.let { ts ->
+                                Text(
+                                    text = (if (strings.isArabic) "تمت الموافقة: " else "Approved: ") + TimestampFormatter.formatTimestamp(ts, strings.language),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = if (strings.isArabic) {
+                                    "Safe DNS يستخدم Cloudflare Family (1.1.1.3) مع حظر DoT (TCP 853). وحظر التطبيقات يقفل QUIC (UDP 443) تلقائياً."
+                                } else {
+                                    "Safe DNS routes via Cloudflare Family (1.1.1.3) + blocks DoT (TCP 853). App Blocker automatically blocks QUIC (UDP 443)."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (device.macAddress.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = onLookupOnline,
+                                    enabled = !isLookingUpOui && !device.isRandomizedMac,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    if (isLookingUpOui) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = when {
+                                            device.isRandomizedMac -> if (strings.isArabic) "MAC عشوائي (Private Wi-Fi)" else "Randomized MAC (Private Wi-Fi)"
+                                            isLookingUpOui -> if (strings.isArabic) "جاري البحث أونلاين..." else "Looking up online..."
+                                            else -> if (strings.isArabic) "بحث أونلاين عن الشركة المصنّعة (OUI)" else "Online OUI Vendor Lookup"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             OutlinedButton(
                 onClick = onBlock,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseRed),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralBlocked),
+                border = BorderStroke(1.dp, CoralBlocked.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(18.dp))

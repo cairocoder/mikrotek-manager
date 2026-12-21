@@ -54,6 +54,7 @@ import com.cairocoder.mikrotekmanager.vpn.OvpnProfileBuilder
 import com.cairocoder.mikrotekmanager.vpn.VpnConfig
 import com.cairocoder.mikrotekmanager.vpn.VpnConnectionSession
 import com.cairocoder.mikrotekmanager.vpn.VpnConnectionState
+import com.cairocoder.mikrotekmanager.vpn.VpnAutoConnectPolicy
 import com.cairocoder.mikrotekmanager.vpn.VpnEngineManager
 import com.cairocoder.mikrotekmanager.vpn.VpnSetupMode
 import kotlinx.coroutines.Job
@@ -72,6 +73,7 @@ data class MainUiState(
     val settings: RouterSettings = RouterSettings(),
     val vpnConfig: VpnConfig = VpnConfig(),
     val vpnState: VpnConnectionState = VpnConnectionState.DISCONNECTED,
+    val vpnManuallyDisconnected: Boolean = false,
     val vpnAssignedIp: String? = null,
     val vpnLogs: List<String> = emptyList(),
     val vpnSessions: List<VpnConnectionSession> = emptyList(),
@@ -193,6 +195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             newDeviceNotificationsEnabled = settingsStore.loadNewDeviceNotificationsEnabled(),
             settings = settingsStore.load(),
             vpnConfig = settingsStore.loadVpnConfig(),
+            vpnManuallyDisconnected = settingsStore.loadVpnManuallyDisconnected(),
             categories = categoryStore.getAll(),
             activityLog = activityLogStore.getAll()
         )
@@ -229,7 +232,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             override fun onLost(network: Network) {
                 repository.evictConnectionPools()
-                autoVpnAttemptedThisSession = false
+                val manuallyOff = settingsStore.loadVpnManuallyDisconnected() || _uiState.value.vpnManuallyDisconnected
+                val cfg = _uiState.value.vpnConfig
+                if (VpnAutoConnectPolicy.shouldAutoReconnectOnNetworkChange(manuallyOff, cfg.isConfigured, cfg.autoConnectOnRemote)) {
+                    autoVpnAttemptedThisSession = false
+                }
             }
         }
         val req = NetworkRequest.Builder()
@@ -262,8 +269,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         networkChangeJob?.cancel()
         networkChangeJob = viewModelScope.launch {
             repository.evictConnectionPools()
-            autoVpnAttemptedThisSession = false
-            VpnEngineManager.resetStuckStateForNetworkChange(getApplication())
+            val manuallyOff = settingsStore.loadVpnManuallyDisconnected() || _uiState.value.vpnManuallyDisconnected
+            val cfg = _uiState.value.vpnConfig
+            if (VpnAutoConnectPolicy.shouldAutoReconnectOnNetworkChange(manuallyOff, cfg.isConfigured, cfg.autoConnectOnRemote)) {
+                autoVpnAttemptedThisSession = false
+                VpnEngineManager.resetStuckStateForNetworkChange(getApplication())
+            }
             _uiState.update { it.copy(errorMessage = null, apiFriendlyError = null) }
             delay(500L)
             refresh(silent = false)
@@ -293,7 +304,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val wasConnected = previousState == VpnConnectionState.CONNECTED
                 previousState = newState
                 if (wasConnected && newState != VpnConnectionState.CONNECTED && newState != VpnConnectionState.CONNECTING) {
-                    refresh(silent = true)
+                    if (!settingsStore.loadVpnManuallyDisconnected() && !_uiState.value.vpnManuallyDisconnected) {
+                        refresh(silent = true)
+                    }
                 }
             }
         }
@@ -383,13 +396,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val vpnSt = VpnEngineManager.state.value
-            if (!settings.demoMode &&
-                settings.password.isNotBlank() &&
-                settings.connectionMode == ConnectionMode.AUTO &&
-                vpnCfg.isConfigured &&
-                vpnCfg.autoConnectOnRemote &&
-                (vpnSt == VpnConnectionState.DISCONNECTED || vpnSt == VpnConnectionState.ERROR) &&
-                (!silent || !autoVpnAttemptedThisSession)
+            val manuallyOff = settingsStore.loadVpnManuallyDisconnected() || current.vpnManuallyDisconnected
+            if (VpnAutoConnectPolicy.shouldAutoStartVpn(
+                    demoMode = settings.demoMode,
+                    hasRouterPassword = settings.password.isNotBlank(),
+                    isAutoConnectionMode = settings.connectionMode == ConnectionMode.AUTO,
+                    vpnConfigured = vpnCfg.isConfigured,
+                    autoConnectOnRemote = vpnCfg.autoConnectOnRemote,
+                    vpnManuallyDisconnected = manuallyOff,
+                    currentVpnState = vpnSt,
+                    isSilentRefresh = silent,
+                    alreadyAttemptedThisSession = autoVpnAttemptedThisSession
+                )
             ) {
                 val lanReachable = repository.probeLocalReachable(settings)
                 if (!lanReachable) {
@@ -561,7 +579,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (!silent) _uiState.update { it.copy(isCheckingUpdate = true) }
             val release = runCatching {
-                OtaUpdateManager.checkLatestRelease(BuildConfig.VERSION_NAME)
+                OtaUpdateManager.checkLatestRelease(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
             }.getOrNull()
             _uiState.update { state ->
                 state.copy(
@@ -733,21 +751,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearVpnConfig() {
         VpnEngineManager.stopVpn(getApplication())
         settingsStore.clearVpnConfig()
-        _uiState.update { it.copy(vpnConfig = VpnConfig(), snackbarMessage = if (it.language == AppLanguage.EN) "VPN config cleared" else "تم مسح إعدادات VPN") }
+        _uiState.update { it.copy(vpnConfig = VpnConfig(), vpnManuallyDisconnected = false, snackbarMessage = if (it.language == AppLanguage.EN) "VPN config cleared" else "تم مسح إعدادات VPN") }
     }
 
     fun toggleVpn() {
         repository.evictConnectionPools()
-        autoVpnAttemptedThisSession = false
         val currentState = _uiState.value.vpnState
         if (currentState == VpnConnectionState.CONNECTED || currentState == VpnConnectionState.CONNECTING) {
+            // Persist manual disconnect IMMEDIATELY before stopping service so no callback or refresh revives VPN
+            settingsStore.saveVpnManuallyDisconnected(true)
+            _uiState.update { it.copy(vpnManuallyDisconnected = true) }
+            networkChangeJob?.cancel()
+            autoVpnAttemptedThisSession = true
             VpnEngineManager.stopVpn(getApplication())
         } else {
+            settingsStore.saveVpnManuallyDisconnected(false)
+            _uiState.update { it.copy(vpnManuallyDisconnected = false) }
+            autoVpnAttemptedThisSession = false
             requestStartVpn(isAutoTrigger = false)
         }
     }
 
     fun requestStartVpn(isAutoTrigger: Boolean = false) {
+        if (isAutoTrigger && (settingsStore.loadVpnManuallyDisconnected() || _uiState.value.vpnManuallyDisconnected)) {
+            return
+        }
+        if (!isAutoTrigger) {
+            settingsStore.saveVpnManuallyDisconnected(false)
+            _uiState.update { it.copy(vpnManuallyDisconnected = false) }
+        }
         val cfg = _uiState.value.vpnConfig
         if (!cfg.isConfigured) {
             if (!isAutoTrigger) {
