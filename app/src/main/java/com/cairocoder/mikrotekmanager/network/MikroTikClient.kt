@@ -3,6 +3,7 @@ package com.cairocoder.mikrotekmanager.network
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NatRule
 import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
@@ -14,6 +15,8 @@ interface MikroTikClient {
     suspend fun getSimpleQueues(): List<SimpleQueueEntry>
     suspend fun getFirewallRules(): List<FirewallRule>
     suspend fun getNeighbors(): List<NeighborEntry> = emptyList()
+    suspend fun getNatRules(): List<NatRule> = emptyList()
+    suspend fun getRouterHealth(): Pair<Int?, String> = null to ""
 
     suspend fun makeLeaseStatic(leaseId: String)
     suspend fun updateLeaseComment(leaseId: String, comment: String)
@@ -33,6 +36,10 @@ interface MikroTikClient {
     suspend fun removeFirewallFilterRule(ruleId: String) {}
     suspend fun addTlsAppBlockRule(srcAddress: String, tlsHost: String, comment: String, placeBeforeId: String? = null) {}
     suspend fun addQuicDropRule(srcAddress: String, comment: String, placeBeforeId: String? = null) {}
+    suspend fun addDotDropRule(srcAddress: String, comment: String, placeBeforeId: String? = null) {}
+    suspend fun addSafeDnsNatRule(srcAddress: String, protocol: String, toAddress: String, comment: String) {}
+    suspend fun removeNatRule(ruleId: String) {}
+    suspend fun rebootRouter() {}
     suspend fun ensureQuotaEnforcerScheduler(name: String, interval: String, scriptSource: String) {}
 
     suspend fun getSystemScriptSource(name: String): String? = null

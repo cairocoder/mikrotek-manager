@@ -1,14 +1,25 @@
-# MikroGuard — v1.6.0
+# MikroGuard — v1.7.0
 
 > **MikroGuard** is the new name of *Mikrotek Manager* (same app, same package `com.cairocoder.mikrotekmanager`).
 
 A modern, bilingual (**Arabic RTL / English LTR**) Android app for managing your home **MikroTik RouterOS 7** network — device approval/blocking, live speed & data quotas, parental controls, real-time new-device alerts, and a **built-in native OpenVPN 3 (`libovpn3.so`) client** for 1-tap remote management over 4G/5G.
 
-**Latest Release:** [v1.6.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
+**Latest Release:** [v1.7.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
 
 ---
 
-## What's New in v1.6.0
+## What's New in v1.7.0
+
+- **Animated Splash Screen:** Zero white flash on cold start (dark indigo `#141538` window background) with a smooth 1.1s Compose splash overlay featuring pulsing cyan radar rings behind the MikroGuard icon while router data refreshes in the background.
+- **Custom Device Categories (Family, Kids, Guests, Friends, Smart Home + Custom):** Organize devices into color-coded groups, apply group-level restrictions (blocked apps, +18 Safe DNS filter, custom blocked websites) and 1-tap **Pause All / Unpause All**, plus filter **Analytics** consumption by category with a **Usage by Category** breakdown card.
+- **Adult / +18 Content Filter (Safe DNS) & Custom Website Blocker:** Per-device and per-category toggle forcing Cloudflare Family DNS (`1.1.1.3`) via RouterOS `dstnat` plus blocking DNS-over-TLS (`TCP 853`) bypasses, alongside custom domain blocking via TLS SNI + QUIC drop.
+- **Persistent Local Device Knowledge Base:** Permanently learns and caches recognized devices (MAC, name, vendor, device type, OS hint, category) and OUI vendors locally (`device_knowledge_v1.json`) for instant offline recognition without repeated network lookups.
+- **Router Health & Activity Timeline:** Monitor live CPU, RAM, uptime, RouterOS version, optional temperature/voltage, 1-tap **Ping Check**, and confirmed **Reboot Router**, plus a persistent **Activity Timeline** (`activity_log_v1.json`) of approvals, blocks, pauses, and filter changes.
+- **UX Polish:** Decoupled **Router API status pill** (`Router Ready` / `Syncing…` / `Retrying…` / `Router Offline`) with a 2-failure transient guard while VPN is connected, and cleaner **Pending Request** cards showing the friendly vendor/recommended title without duplicating the MAC address.
+
+---
+
+## Previous Highlights (v1.6.0)
 
 - **Per-Device App & Category Blocker:** Block apps (`YouTube`, `TikTok`, `Facebook`, `Instagram`, `WhatsApp`, `Snapchat`, `Netflix`, `Roblox`, `Gaming`) or full categories (`Social Media`, `Streaming`, `Gaming`, `Chat`) per device in 1 tap via RouterOS `TLS SNI (tls-host)` firewall rules placed cleanly ahead of `approved_devices` accept rules — with automatic **QUIC (`UDP 443`)** blocking while any app block is active (and automatic cleanup when unblocked).
 - **Deep Auto Device Identification & Online OUI Lookup:** Reads DHCP `active-host-name` and `/ip/neighbor` (`MNDP/LLDP/CDP`) hints, automatically queries online MAC/OUI vendor APIs (`maclookup.app` with `macvendors.com` fallback) with a permanent local cache (`oui_cache_v1.json`) and gentle rate-limiting, and classifies 50+ consumer/network/IoT/PC vendors into clean display names and icons.

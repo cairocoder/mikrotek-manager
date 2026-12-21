@@ -26,6 +26,16 @@ enum class ActiveRoute(val badgeAr: String, val badgeEn: String) {
     fun badge(lang: AppLanguage): String = if (lang == AppLanguage.EN) badgeEn else badgeAr
 }
 
+enum class RouterApiBadgeStatus(val labelAr: String, val labelEn: String) {
+    READY("الراوتر متصل", "Router Ready"),
+    SYNCING("جاري المزامنة…", "Syncing…"),
+    RETRYING("إعادة المحاولة…", "Retrying…"),
+    OFFLINE("الراوتر غير متصل", "Router Offline"),
+    DEMO("تجريبي", "Demo");
+
+    fun label(lang: AppLanguage): String = if (lang == AppLanguage.EN) labelEn else labelAr
+}
+
 enum class RefreshInterval(val seconds: Int, val labelAr: String, val labelEn: String) {
     SEC_5(5, "5 ثواني", "5s"),
     SEC_10(10, "10 ثواني", "10s"),
@@ -126,7 +136,9 @@ data class RouterInfo(
     val freeMemoryBytes: Long = 0L,
     val totalMemoryBytes: Long = 0L,
     val connectedHost: String = "",
-    val activeRoute: ActiveRoute = ActiveRoute.DISCONNECTED
+    val activeRoute: ActiveRoute = ActiveRoute.DISCONNECTED,
+    val temperatureC: Int? = null,
+    val voltage: String = ""
 )
 
 data class DhcpLease(
@@ -190,6 +202,19 @@ data class FirewallRule(
     val srcAddressList: String = ""
 )
 
+data class NatRule(
+    val id: String,
+    val chain: String,
+    val action: String,
+    val srcAddress: String = "",
+    val protocol: String = "",
+    val dstPort: String = "",
+    val toAddresses: String = "",
+    val toPorts: String = "",
+    val comment: String = "",
+    val disabled: Boolean = false
+)
+
 data class NetworkDevice(
     val ip: String,
     val macAddress: String,
@@ -224,7 +249,10 @@ data class NetworkDevice(
     val recommendedNameAr: String? = null,
     val recommendedNameEn: String? = null,
     val recommendationReason: String? = null,
-    val neighborHint: String = ""
+    val neighborHint: String = "",
+    val categoryId: String? = null,
+    val safeDnsEnabled: Boolean = false,
+    val customBlockedDomains: Set<String> = emptySet()
 ) {
     fun recommendedName(isArabic: Boolean): String? =
         if (isArabic) recommendedNameAr ?: recommendedNameEn else recommendedNameEn ?: recommendedNameAr

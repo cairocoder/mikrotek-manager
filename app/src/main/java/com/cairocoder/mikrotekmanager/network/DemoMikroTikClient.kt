@@ -4,6 +4,7 @@ import com.cairocoder.mikrotekmanager.model.ActiveRoute
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NatRule
 import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
@@ -190,6 +191,7 @@ class DemoMikroTikClient : MikroTikClient {
         if (idx >= 0) firewallRules.add(idx, rule) else firewallRules.add(rule)
     }
 
+    private val natRules = mutableListOf<NatRule>()
     private val demoScripts = mutableMapOf<String, String>()
     private val demoSchedulers = mutableSetOf<String>()
 
@@ -211,4 +213,46 @@ class DemoMikroTikClient : MikroTikClient {
             firewallRules[idx] = firewallRules[idx].copy(disabled = disabled)
         }
     }
+
+    override suspend fun getNatRules(): List<NatRule> = natRules.toList()
+
+    override suspend fun addSafeDnsNatRule(srcAddress: String, protocol: String, toAddress: String, comment: String) {
+        natRules.add(
+            NatRule(
+                id = "*" + (nextId++),
+                chain = "dstnat",
+                action = "dst-nat",
+                srcAddress = srcAddress,
+                protocol = protocol,
+                dstPort = "53",
+                toAddresses = toAddress,
+                toPorts = "53",
+                comment = comment,
+                disabled = false
+            )
+        )
+    }
+
+    override suspend fun removeNatRule(ruleId: String) {
+        natRules.removeAll { it.id == ruleId }
+    }
+
+    override suspend fun addDotDropRule(srcAddress: String, comment: String, placeBeforeId: String?) {
+        val rule = FirewallRule(
+            id = "*" + (nextId++),
+            chain = "forward",
+            action = "drop",
+            comment = comment,
+            disabled = false,
+            srcAddress = srcAddress,
+            protocol = "tcp",
+            dstPort = "853"
+        )
+        val idx = if (!placeBeforeId.isNullOrBlank()) firewallRules.indexOfFirst { it.id == placeBeforeId } else -1
+        if (idx >= 0) firewallRules.add(idx, rule) else firewallRules.add(rule)
+    }
+
+    override suspend fun getRouterHealth(): Pair<Int?, String> = 44 to "24.1V"
+
+    override suspend fun rebootRouter() { /* demo no-op */ }
 }

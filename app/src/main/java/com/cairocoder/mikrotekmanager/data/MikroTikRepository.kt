@@ -204,7 +204,9 @@ class MikroTikRepository(
         preferVpn: Boolean = false,
         deviceTypesByMac: Map<String, DeviceType> = emptyMap(),
         pendingFirstSeenByMac: Map<String, Long> = emptyMap(),
-        onlineVendorsByOui: Map<String, String> = emptyMap()
+        onlineVendorsByOui: Map<String, String> = emptyMap(),
+        knownDevicesByMac: Map<String, KnownDeviceRecord> = emptyMap(),
+        deviceCategoriesByMac: Map<String, String> = emptyMap()
     ): RouterSnapshot {
         return runWithActiveClient(settings, preferVpn) { resolved ->
             val leases = resolved.client.getDhcpLeases()
@@ -212,6 +214,7 @@ class MikroTikRepository(
             val queues = resolved.client.getSimpleQueues()
             val rules = resolved.client.getFirewallRules()
             val neighbors = runCatching { resolved.client.getNeighbors() }.getOrDefault(emptyList())
+            val natRules = runCatching { resolved.client.getNatRules() }.getOrDefault(emptyList())
             DeviceAggregator.buildSnapshot(
                 leases = leases,
                 addressLists = lists,
@@ -222,7 +225,10 @@ class MikroTikRepository(
                 deviceTypesByMac = deviceTypesByMac,
                 pendingFirstSeenByMac = pendingFirstSeenByMac,
                 neighbors = neighbors,
-                onlineVendorsByOui = onlineVendorsByOui
+                onlineVendorsByOui = onlineVendorsByOui,
+                natRules = natRules,
+                knownDevicesByMac = knownDevicesByMac,
+                deviceCategoriesByMac = deviceCategoriesByMac
             )
         }
     }
@@ -540,12 +546,14 @@ class MikroTikRepository(
                     if (removedIds.add(r.id)) runCatching { client.removeFirewallFilterRule(r.id) }
                 }
 
-                // Check if any OTHER app-block rules still remain for this MAC
+                // Check if any OTHER app-block or custom web-block rules still remain for this MAC
                 val macPrefix = AppBlockCatalog.appPrefixForMac(device.macAddress)
+                val webPrefix = SafeDnsAndWebBlock.webBlockPrefixForMac(device.macAddress)
                 val anyRemaining = rules.any { r ->
                     !removedIds.contains(r.id) &&
                         !r.disabled &&
-                        r.comment.startsWith(macPrefix, ignoreCase = true)
+                        (r.comment.startsWith(macPrefix, ignoreCase = true) ||
+                            r.comment.startsWith(webPrefix, ignoreCase = true))
                 }
                 if (!anyRemaining) {
                     rules.filter { it.comment.equals(quicTag, ignoreCase = true) }.forEach { r ->
@@ -553,6 +561,158 @@ class MikroTikRepository(
                     }
                 }
             }
+        }
+    }
+
+    suspend fun setDeviceSafeDns(
+        settings: RouterSettings,
+        device: NetworkDevice,
+        enabled: Boolean,
+        preferVpn: Boolean = false
+    ) {
+        if (device.macAddress.isBlank() || device.ip.isBlank()) return
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            val client = resolved.client
+            val natRules = runCatching { client.getNatRules() }.getOrDefault(emptyList())
+            val filterRules = client.getFirewallRules()
+            val udpTag = SafeDnsAndWebBlock.safeDnsUdpComment(device.macAddress)
+            val tcpTag = SafeDnsAndWebBlock.safeDnsTcpComment(device.macAddress)
+            val dotTag = SafeDnsAndWebBlock.safeDnsDotComment(device.macAddress)
+
+            if (enabled) {
+                natRules.filter { SafeDnsAndWebBlock.isSafeDnsCommentForMac(it.comment, device.macAddress) }
+                    .forEach { runCatching { client.removeNatRule(it.id) } }
+                filterRules.filter { it.comment.equals(dotTag, ignoreCase = true) }
+                    .forEach { runCatching { client.removeFirewallFilterRule(it.id) } }
+
+                client.addSafeDnsNatRule(
+                    srcAddress = device.ip,
+                    protocol = "udp",
+                    toAddress = SafeDnsAndWebBlock.CLOUDFLARE_FAMILY_DNS,
+                    comment = udpTag
+                )
+                client.addSafeDnsNatRule(
+                    srcAddress = device.ip,
+                    protocol = "tcp",
+                    toAddress = SafeDnsAndWebBlock.CLOUDFLARE_FAMILY_DNS,
+                    comment = tcpTag
+                )
+                val placeBeforeId = AppBlockCatalog.findPlaceBeforeRuleId(filterRules)
+                client.addDotDropRule(
+                    srcAddress = device.ip,
+                    comment = dotTag,
+                    placeBeforeId = placeBeforeId
+                )
+            } else {
+                natRules.filter { SafeDnsAndWebBlock.isSafeDnsCommentForMac(it.comment, device.macAddress) }
+                    .forEach { runCatching { client.removeNatRule(it.id) } }
+                filterRules.filter { it.comment.equals(dotTag, ignoreCase = true) }
+                    .forEach { runCatching { client.removeFirewallFilterRule(it.id) } }
+            }
+        }
+    }
+
+    suspend fun setDeviceCustomWebsiteBlock(
+        settings: RouterSettings,
+        device: NetworkDevice,
+        rawDomain: String,
+        block: Boolean,
+        preferVpn: Boolean = false
+    ): String? {
+        val domain = SafeDnsAndWebBlock.normalizeDomain(rawDomain) ?: return null
+        if (device.macAddress.isBlank() || device.ip.isBlank()) return null
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            val client = resolved.client
+            val rules = client.getFirewallRules()
+            val placeBeforeId = AppBlockCatalog.findPlaceBeforeRuleId(rules)
+            val tag = SafeDnsAndWebBlock.webBlockComment(device.macAddress, domain)
+            val quicTag = AppBlockCatalog.quicCommentTag(device.macAddress)
+            val removedIds = HashSet<String>()
+
+            if (block) {
+                rules.filter { it.comment.equals(tag, ignoreCase = true) }.forEach { r ->
+                    if (removedIds.add(r.id)) runCatching { client.removeFirewallFilterRule(r.id) }
+                }
+                client.addTlsAppBlockRule(
+                    srcAddress = device.ip,
+                    tlsHost = SafeDnsAndWebBlock.tlsHostForDomain(domain),
+                    comment = tag,
+                    placeBeforeId = placeBeforeId
+                )
+                val hasQuic = rules.any { !it.disabled && it.comment.equals(quicTag, ignoreCase = true) }
+                if (!hasQuic) {
+                    client.addQuicDropRule(
+                        srcAddress = device.ip,
+                        comment = quicTag,
+                        placeBeforeId = placeBeforeId
+                    )
+                }
+            } else {
+                rules.filter { it.comment.equals(tag, ignoreCase = true) }.forEach { r ->
+                    if (removedIds.add(r.id)) runCatching { client.removeFirewallFilterRule(r.id) }
+                }
+                val macPrefix = AppBlockCatalog.appPrefixForMac(device.macAddress)
+                val webPrefix = SafeDnsAndWebBlock.webBlockPrefixForMac(device.macAddress)
+                val anyRemaining = rules.any { r ->
+                    !removedIds.contains(r.id) &&
+                        !r.disabled &&
+                        (r.comment.startsWith(macPrefix, ignoreCase = true) ||
+                            r.comment.startsWith(webPrefix, ignoreCase = true))
+                }
+                if (!anyRemaining) {
+                    rules.filter { it.comment.equals(quicTag, ignoreCase = true) }.forEach { r ->
+                        if (removedIds.add(r.id)) runCatching { client.removeFirewallFilterRule(r.id) }
+                    }
+                }
+            }
+        }
+        return domain
+    }
+
+    suspend fun applyCategoryRestrictionsToDevice(
+        settings: RouterSettings,
+        device: NetworkDevice,
+        category: DeviceCategory,
+        preferVpn: Boolean = false
+    ) {
+        if (device.macAddress.isBlank() || device.ip.isBlank()) return
+        if (category.blockedApps.isNotEmpty()) {
+            toggleDeviceAppsBlock(settings, device, category.blockedApps.toList(), block = true, preferVpn = preferVpn)
+        }
+        if (category.safeDnsAdultBlock != device.safeDnsEnabled) {
+            setDeviceSafeDns(settings, device, enabled = category.safeDnsAdultBlock, preferVpn = preferVpn)
+        }
+        for (domain in category.customBlockedDomains) {
+            if (!device.customBlockedDomains.contains(domain)) {
+                setDeviceCustomWebsiteBlock(settings, device, domain, block = true, preferVpn = preferVpn)
+            }
+        }
+    }
+
+    suspend fun fetchRouterHealth(settings: RouterSettings, preferVpn: Boolean = false): RouterInfo {
+        return runWithActiveClient(settings, preferVpn) { resolved ->
+            val info = resolved.client.getRouterInfo()
+            val (tempC, voltage) = runCatching { resolved.client.getRouterHealth() }.getOrDefault(null to "")
+            info.copy(
+                connectedHost = resolved.host,
+                activeRoute = resolved.route,
+                temperatureC = tempC,
+                voltage = voltage
+            )
+        }
+    }
+
+    suspend fun pingRouterLatencyMs(settings: RouterSettings, preferVpn: Boolean = false): Long {
+        val start = System.currentTimeMillis()
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            resolved.client.getRouterInfo()
+        }
+        return (System.currentTimeMillis() - start).coerceAtLeast(1L)
+    }
+
+    suspend fun rebootRouter(settings: RouterSettings, preferVpn: Boolean = false) {
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            resolved.client.rebootRouter()
         }
     }
 }

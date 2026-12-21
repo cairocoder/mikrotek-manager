@@ -1,8 +1,16 @@
-# MikroGuard User Guide — v1.6.0
+# MikroGuard User Guide — v1.7.0
 
 **MikroGuard** is the new name of *Mikrotek Manager* (same app and package; it updates over your current install without losing settings).
 
-## What's New in v1.6.0
+## What's New in v1.7.0
+- **Animated Splash Screen:** Dark indigo cold-start theme with pulsing radar rings behind the MikroGuard icon while data loads in the background.
+- **Custom Device Categories & Analytics Filter:** Pre-seeded `Family`, `Kids`, `Guests`, `Friends`, and `Smart Home` groups (plus create/edit/delete custom groups), 1-tap group restrictions & Pause/Unpause All, and category-filtered Analytics + Usage by Category breakdown.
+- **Adult / +18 Safe DNS Filter & Custom Website Blocker:** Per-device & per-category Cloudflare Family (`1.1.1.3`) DNS enforcement with DoT (`TCP 853`) bypass blocking, plus custom domain blocking.
+- **Persistent Local Device Knowledge Base:** Permanently saves recognized devices & OUI vendors locally for instant offline identification.
+- **Router Health, Ping, Reboot & Activity Timeline:** Live CPU/RAM/Uptime/Temp/Ping + confirmed Reboot + persistent Activity Timeline.
+- **UX Polish:** Decoupled Router status badge with transient VPN failure guard & cleaner Pending Request cards without duplicate MACs.
+
+## Previous Highlights (v1.6.0)
 - **Per-Device App & Category Blocker:** Open any approved device to toggle individual apps (`YouTube`, `TikTok`, `Facebook`, `Instagram`, `WhatsApp`, `Snapchat`, `Netflix`, `Roblox`, `Gaming`) or full categories (`Social Media`, `Streaming`, `Gaming`, `Chat`) in 1 tap. Rules use RouterOS `TLS SNI` placed before general allow rules and automatically drop `QUIC (UDP 443)` for that device while any app block is active.
 - **Deep Auto Device Identification & Online OUI Lookup:** Reads DHCP `active-host-name` and `/ip/neighbor` (`MNDP/LLDP/CDP`), queries online OUI vendor databases (`maclookup.app` + `macvendors.com` fallback) asynchronously with a permanent local cache, and classifies vendors into clean names and device icons.
 - **Smart Name Recommendations & 1-Tap Apply:** Pending request cards show `💡 Suggested` chips, and `DeviceDetailSheet` includes a 1-tap **Use Suggested Name** chip plus an on-demand **Lookup Device Online** button (including Private Wi-Fi heuristics for Android, Windows, and Apple devices).

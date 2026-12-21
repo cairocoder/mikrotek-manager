@@ -3,6 +3,7 @@ package com.cairocoder.mikrotekmanager.network
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NatRule
 import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
@@ -150,6 +151,54 @@ object RouterOsRestParser {
             )
         }
         return result
+    }
+
+    fun parseNatRules(json: String): List<NatRule> {
+        val array = JSONArray(json)
+        val result = ArrayList<NatRule>(array.length())
+        for (i in 0 until array.length()) {
+            val o = array.getJSONObject(i)
+            result.add(
+                NatRule(
+                    id = o.optString(".id", ""),
+                    chain = o.optString("chain", ""),
+                    action = o.optString("action", ""),
+                    srcAddress = Formatters.normalizeIp(o.optString("src-address", "")),
+                    protocol = o.optString("protocol", ""),
+                    dstPort = o.optString("dst-port", ""),
+                    toAddresses = o.optString("to-addresses", ""),
+                    toPorts = o.optString("to-ports", ""),
+                    comment = o.optString("comment", ""),
+                    disabled = parseBool(o, "disabled", false)
+                )
+            )
+        }
+        return result
+    }
+
+    fun parseHealth(json: String): Pair<Int?, String> {
+        var temp: Int? = null
+        var volt = ""
+        val trimmed = json.trim()
+        if (trimmed.startsWith("[")) {
+            val arr = JSONArray(trimmed)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name", "").lowercase()
+                val value = o.optString("value", "").trim()
+                if (name.contains("temp") && temp == null) {
+                    temp = value.filter { it.isDigit() || it == '-' }.toIntOrNull()
+                } else if (name.contains("volt") && volt.isBlank()) {
+                    volt = value
+                }
+            }
+        } else if (trimmed.startsWith("{")) {
+            val o = JSONObject(trimmed)
+            val tRaw = o.optString("temperature", o.optString("cpu-temperature", "")).trim()
+            temp = tRaw.filter { it.isDigit() || it == '-' }.toIntOrNull()
+            volt = o.optString("voltage", "").trim()
+        }
+        return temp to volt
     }
 
     private fun parseBool(obj: JSONObject, key: String, default: Boolean): Boolean {

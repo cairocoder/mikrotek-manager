@@ -6,6 +6,7 @@ import com.cairocoder.mikrotekmanager.model.DeviceStatus
 import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NatRule
 import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RouterSnapshot
@@ -34,7 +35,10 @@ object DeviceAggregator {
         pendingFirstSeenByMac: Map<String, Long> = emptyMap(),
         nowMillis: Long = System.currentTimeMillis(),
         neighbors: List<NeighborEntry> = emptyList(),
-        onlineVendorsByOui: Map<String, String> = emptyMap()
+        onlineVendorsByOui: Map<String, String> = emptyMap(),
+        natRules: List<NatRule> = emptyList(),
+        knownDevicesByMac: Map<String, KnownDeviceRecord> = emptyMap(),
+        deviceCategoriesByMac: Map<String, String> = emptyMap()
     ): RouterSnapshot {
         val approvedByIp = addressLists
             .filter { it.list == LIST_APPROVED && !it.disabled }
@@ -92,15 +96,20 @@ object DeviceAggregator {
             val bedtime = QuotaAndScheduleHelper.parseBedtimeScheduleFromRules(mac, firewallRules)
 
             val neighbor = neighborByMac[mac] ?: neighborByIp[ip]
+            val known = knownDevicesByMac[mac]
             val onlineVendor = OuiOnlineLookup.normalizeOui6(mac)?.let { onlineVendorsByOui[it] }
+                ?: known?.vendor?.takeIf { it.isNotBlank() }
             val blockedApps = AppBlockCatalog.parseBlockedAppsForMac(mac, firewallRules)
+            val safeDnsEnabled = SafeDnsAndWebBlock.parseSafeDnsEnabledForMac(mac, natRules, firewallRules)
+            val customBlockedDomains = SafeDnsAndWebBlock.parseCustomBlockedDomainsForMac(mac, firewallRules)
+            val resolvedCategoryId = deviceCategoriesByMac[mac] ?: known?.categoryId
 
             val identity = DeviceIdentifier.identify(
                 mac = mac,
                 hostName = lease?.hostName,
                 classId = lease?.classId,
                 nickname = nickname,
-                savedType = deviceTypesByMac[mac],
+                savedType = deviceTypesByMac[mac] ?: known?.deviceType?.takeIf { it != DeviceType.OTHER },
                 ip = ip,
                 onlineVendorName = onlineVendor,
                 neighbor = neighbor
@@ -146,7 +155,7 @@ object DeviceAggregator {
                 vendorName = identity.vendorName,
                 osHint = identity.osHint,
                 isRandomizedMac = identity.isRandomizedMac,
-                resolvedName = identity.displayName,
+                resolvedName = identity.displayName.ifBlank { known?.name.orEmpty() },
                 requestedAtMillis = requestedAt,
                 approvedAtMillis = approvedAt,
                 blockedAtMillis = blockedAt,
@@ -154,7 +163,10 @@ object DeviceAggregator {
                 recommendedNameAr = identity.recommendedNameAr,
                 recommendedNameEn = identity.recommendedNameEn,
                 recommendationReason = identity.recommendationReason,
-                neighborHint = identity.neighborHint
+                neighborHint = identity.neighborHint,
+                categoryId = resolvedCategoryId,
+                safeDnsEnabled = safeDnsEnabled,
+                customBlockedDomains = customBlockedDomains
             )
         }.sortedWith(
             compareBy<NetworkDevice> {

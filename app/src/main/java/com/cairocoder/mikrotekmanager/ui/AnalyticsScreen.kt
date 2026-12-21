@@ -42,6 +42,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -77,6 +78,7 @@ import com.cairocoder.mikrotekmanager.data.AnalyticsDatePreset
 import com.cairocoder.mikrotekmanager.data.AnalyticsReport
 import com.cairocoder.mikrotekmanager.data.AnalyticsSortOption
 import com.cairocoder.mikrotekmanager.data.DailyUsagePoint
+import com.cairocoder.mikrotekmanager.data.CategoryUsageSummary
 import com.cairocoder.mikrotekmanager.data.DeviceAnalyticsRow
 import com.cairocoder.mikrotekmanager.data.UsageHistoryStore
 import com.cairocoder.mikrotekmanager.util.Formatters
@@ -94,6 +96,7 @@ fun AnalyticsScreen(
     onSelectDateRange: (LocalDate, LocalDate) -> Unit,
     onSelectPreset: (AnalyticsDatePreset) -> Unit,
     onSelectSort: (AnalyticsSortOption) -> Unit,
+    onSelectCategoryFilter: (String?) -> Unit = {},
     onSearchChange: (String) -> Unit,
     onSyncRouter: () -> Unit,
     onEnableRouterCollector: () -> Unit,
@@ -130,9 +133,52 @@ fun AnalyticsScreen(
             )
         }
 
+        // 1b. Category Filter Chips
+        if (state.categories.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = state.analyticsCategoryFilterId == null,
+                        onClick = { onSelectCategoryFilter(null) },
+                        label = { Text(if (strings.isArabic) "كل المجموعات" else "All Groups") }
+                    )
+                    state.categories.forEach { cat ->
+                        val selected = state.analyticsCategoryFilterId == cat.id
+                        val accent = Color(cat.colorHex)
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectCategoryFilter(if (selected) null else cat.id) },
+                            label = { Text(cat.label(strings.language)) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent.copy(alpha = 0.22f),
+                                selectedLabelColor = accent
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
         // 2. Total Consumption Hero Card
         item {
             TotalUsageHeroCard(report = report)
+        }
+
+        // 2b. Usage by Category Breakdown Card (when viewing All Groups)
+        if (state.analyticsCategoryFilterId == null && report.categorySummaries.isNotEmpty()) {
+            item {
+                CategoryUsageBreakdownCard(
+                    summaries = report.categorySummaries,
+                    onSelectCategory = { catId ->
+                        if (catId != "__uncategorized__") onSelectCategoryFilter(catId)
+                    }
+                )
+            }
         }
 
         // 3. Daily Usage Bar Chart
@@ -1077,6 +1123,79 @@ private fun RouterCollectorAndExportCard(
                     Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(strings.analyticsExportCsv, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun CategoryUsageBreakdownCard(
+    summaries: List<CategoryUsageSummary>,
+    onSelectCategory: (String) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = if (strings.isArabic) "استهلاك المجموعات" else "Usage by Category",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            summaries.forEach { item ->
+                val accent = Color(item.colorHex)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectCategory(item.categoryId) },
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(accent)
+                            )
+                            Text(
+                                text = "${item.label(strings.language)} (${item.deviceCount})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = "${Formatters.formatBytes(item.totalBytes)} • ${String.format(Locale.US, "%.0f%%", item.sharePercent)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { (item.sharePercent / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = accent,
+                        trackColor = accent.copy(alpha = 0.14f)
+                    )
                 }
             }
         }

@@ -3,6 +3,7 @@ package com.cairocoder.mikrotekmanager.network
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NatRule
 import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
@@ -441,6 +442,106 @@ class RouterOsNativeClient(
             )
             if (!placeBeforeId.isNullOrBlank()) cmd.add("=place-before=$placeBeforeId")
             execute(input, output, cmd)
+        }
+        Unit
+    }
+
+    override suspend fun getNatRules(): List<NatRule> = withContext(Dispatchers.IO) {
+        runCatching {
+            withConnection { input, output ->
+                execute(input, output, listOf("/ip/firewall/nat/print")).map { row ->
+                    NatRule(
+                        id = row[".id"].orEmpty(),
+                        chain = row["chain"].orEmpty(),
+                        action = row["action"].orEmpty(),
+                        srcAddress = Formatters.normalizeIp(row["src-address"].orEmpty()),
+                        protocol = row["protocol"].orEmpty(),
+                        dstPort = row["dst-port"].orEmpty(),
+                        toAddresses = row["to-addresses"].orEmpty(),
+                        toPorts = row["to-ports"].orEmpty(),
+                        comment = row["comment"].orEmpty(),
+                        disabled = row["disabled"] == "true" || row["disabled"] == "yes"
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    override suspend fun addSafeDnsNatRule(srcAddress: String, protocol: String, toAddress: String, comment: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(
+                input, output,
+                listOf(
+                    "/ip/firewall/nat/add",
+                    "=chain=dstnat",
+                    "=src-address=$srcAddress",
+                    "=protocol=$protocol",
+                    "=dst-port=53",
+                    "=action=dst-nat",
+                    "=to-addresses=$toAddress",
+                    "=to-ports=53",
+                    "=comment=$comment"
+                )
+            )
+        }
+        Unit
+    }
+
+    override suspend fun removeNatRule(ruleId: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/ip/firewall/nat/remove", "=.id=$ruleId"))
+        }
+        Unit
+    }
+
+    override suspend fun addDotDropRule(srcAddress: String, comment: String, placeBeforeId: String?) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            val cmd = mutableListOf(
+                "/ip/firewall/filter/add",
+                "=chain=forward",
+                "=action=drop",
+                "=protocol=tcp",
+                "=dst-port=853",
+                "=src-address=$srcAddress",
+                "=comment=$comment"
+            )
+            if (!placeBeforeId.isNullOrBlank()) cmd.add("=place-before=$placeBeforeId")
+            execute(input, output, cmd)
+        }
+        Unit
+    }
+
+    override suspend fun getRouterHealth(): Pair<Int?, String> = withContext(Dispatchers.IO) {
+        runCatching {
+            withConnection { input, output ->
+                val rows = execute(input, output, listOf("/system/health/print"))
+                var temp: Int? = null
+                var volt = ""
+                for (r in rows) {
+                    val name = r["name"].orEmpty().lowercase()
+                    val v = r["value"].orEmpty()
+                    if (name.contains("temp") && temp == null) {
+                        temp = v.filter { it.isDigit() || it == '-' }.toIntOrNull()
+                    } else if (name.contains("volt") && volt.isBlank()) {
+                        volt = v
+                    }
+                    if (temp == null && r["temperature"] != null) {
+                        temp = r["temperature"]?.filter { it.isDigit() || it == '-' }?.toIntOrNull()
+                    }
+                    if (volt.isBlank() && r["voltage"] != null) {
+                        volt = r["voltage"].orEmpty()
+                    }
+                }
+                temp to volt
+            }
+        }.getOrDefault(null to "")
+    }
+
+    override suspend fun rebootRouter() = withContext(Dispatchers.IO) {
+        runCatching {
+            withConnection { input, output ->
+                execute(input, output, listOf("/system/reboot"))
+            }
         }
         Unit
     }

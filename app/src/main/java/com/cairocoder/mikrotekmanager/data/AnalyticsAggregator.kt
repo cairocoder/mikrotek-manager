@@ -44,6 +44,20 @@ data class DailyUsagePoint(
         get() = downloadBytes + uploadBytes
 }
 
+data class CategoryUsageSummary(
+    val categoryId: String,
+    val nameAr: String,
+    val nameEn: String,
+    val colorHex: Long,
+    val downloadBytes: Long,
+    val uploadBytes: Long,
+    val totalBytes: Long,
+    val deviceCount: Int,
+    val sharePercent: Float
+) {
+    fun label(lang: AppLanguage): String = if (lang == AppLanguage.EN) nameEn else nameAr
+}
+
 data class DeviceAnalyticsRow(
     val mac: String,
     val displayName: String,
@@ -54,7 +68,8 @@ data class DeviceAnalyticsRow(
     val uploadBytes: Long,
     val totalBytes: Long,
     val sharePercent: Float,
-    val dailyBreakdown: List<DailyUsagePoint>
+    val dailyBreakdown: List<DailyUsagePoint>,
+    val categoryId: String? = null
 )
 
 data class AnalyticsReport(
@@ -67,7 +82,8 @@ data class AnalyticsReport(
     val dayCount: Int,
     val dailyAverageBytes: Long,
     val dailySeries: List<DailyUsagePoint>,
-    val devices: List<DeviceAnalyticsRow>
+    val devices: List<DeviceAnalyticsRow>,
+    val categorySummaries: List<CategoryUsageSummary> = emptyList()
 ) {
     companion object {
         fun empty(fromDate: LocalDate, toDate: LocalDate): AnalyticsReport {
@@ -98,15 +114,65 @@ object AnalyticsAggregator {
         toDate: LocalDate,
         sortOption: AnalyticsSortOption = AnalyticsSortOption.TOP_USAGE,
         searchQuery: String = "",
-        liveDevicesByKey: Map<String, NetworkDevice> = emptyMap()
+        liveDevicesByKey: Map<String, NetworkDevice> = emptyMap(),
+        selectedCategoryId: String? = null,
+        categoriesById: Map<String, DeviceCategory> = emptyMap(),
+        deviceCategoriesByMac: Map<String, String> = emptyMap()
     ): AnalyticsReport {
         val start = if (fromDate <= toDate) fromDate else toDate
         val end = if (fromDate <= toDate) toDate else fromDate
         val dayCount = (ChronoUnit.DAYS.between(start, end) + 1).toInt().coerceAtLeast(1)
 
-        val inRange = records.filter { rec ->
+        val allInRange = records.filter { rec ->
             val d = runCatching { LocalDate.parse(rec.date, UsageHistoryStore.DATE_FMT) }.getOrNull()
             d != null && !d.isBefore(start) && !d.isAfter(end)
+        }
+
+        fun resolveCategoryId(key: String): String? {
+            val upper = key.trim().uppercase(Locale.US)
+            return liveDevicesByKey[key]?.categoryId
+                ?: liveDevicesByKey[upper]?.categoryId
+                ?: deviceCategoriesByMac[upper]
+        }
+
+        // Compute category summaries across all devices in the date range
+        val catDown = LinkedHashMap<String, Long>()
+        val catUp = LinkedHashMap<String, Long>()
+        val catMacs = LinkedHashMap<String, MutableSet<String>>()
+        var allRangeTotal = 0L
+        for (rec in allInRange) {
+            val dn = rec.downloadBytes.coerceAtLeast(0L)
+            val up = rec.uploadBytes.coerceAtLeast(0L)
+            allRangeTotal += dn + up
+            val catId = resolveCategoryId(rec.mac) ?: "__uncategorized__"
+            catDown[catId] = (catDown[catId] ?: 0L) + dn
+            catUp[catId] = (catUp[catId] ?: 0L) + up
+            catMacs.getOrPut(catId) { LinkedHashSet() }.add(rec.mac)
+        }
+        val categorySummaries = catDown.keys.mapNotNull { catId ->
+            val dn = catDown[catId] ?: 0L
+            val up = catUp[catId] ?: 0L
+            val tot = dn + up
+            if (tot <= 0L) return@mapNotNull null
+            val cat = categoriesById[catId]
+            val share = if (allRangeTotal > 0L) (tot.toDouble() * 100.0 / allRangeTotal.toDouble()).toFloat() else 0f
+            CategoryUsageSummary(
+                categoryId = catId,
+                nameAr = cat?.nameAr ?: "غير مصنّف",
+                nameEn = cat?.nameEn ?: "Uncategorized",
+                colorHex = cat?.colorHex ?: 0xFF64748BL,
+                downloadBytes = dn,
+                uploadBytes = up,
+                totalBytes = tot,
+                deviceCount = catMacs[catId]?.size ?: 0,
+                sharePercent = share
+            )
+        }.sortedByDescending { it.totalBytes }
+
+        val inRange = if (selectedCategoryId.isNullOrBlank()) {
+            allInRange
+        } else {
+            allInRange.filter { rec -> resolveCategoryId(rec.mac) == selectedCategoryId }
         }
 
         val dailyDown = HashMap<String, Long>()
@@ -179,7 +245,8 @@ object AnalyticsAggregator {
                 uploadBytes = devUp,
                 totalBytes = devTotal,
                 sharePercent = share,
-                dailyBreakdown = breakdown
+                dailyBreakdown = breakdown,
+                categoryId = resolveCategoryId(key)
             )
         }
 
@@ -223,7 +290,8 @@ object AnalyticsAggregator {
             dayCount = dayCount,
             dailyAverageBytes = if (dayCount > 0) grandTotal / dayCount else 0L,
             dailySeries = dailySeries,
-            devices = sorted
+            devices = sorted,
+            categorySummaries = categorySummaries
         )
     }
 

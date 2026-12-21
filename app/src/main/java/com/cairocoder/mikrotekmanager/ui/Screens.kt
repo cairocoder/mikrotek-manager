@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +37,9 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
@@ -47,6 +50,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +77,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.cairocoder.mikrotekmanager.BuildConfig
 import com.cairocoder.mikrotekmanager.data.AppBlockCatalog
+import com.cairocoder.mikrotekmanager.data.DeviceCategory
 import com.cairocoder.mikrotekmanager.model.ConnectionMode
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RefreshInterval
@@ -233,9 +238,13 @@ private fun PendingDeviceCard(
 fun DevicesScreen(
     state: MainUiState,
     onSearchChange: (String) -> Unit,
-    onSelectDevice: (NetworkDevice) -> Unit
+    onSelectDevice: (NetworkDevice) -> Unit,
+    onSelectCategoryFilter: (String?) -> Unit = {},
+    onOpenCategoryManager: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
+    val categoriesById = remember(state.categories) { state.categories.associateBy { it.id } }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -253,6 +262,44 @@ fun DevicesScreen(
             )
         }
 
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = state.selectedCategoryFilterId == null,
+                    onClick = { onSelectCategoryFilter(null) },
+                    label = { Text(if (strings.isArabic) "الكل" else "All") }
+                )
+                state.categories.forEach { cat ->
+                    val selected = state.selectedCategoryFilterId == cat.id
+                    val accent = Color(cat.colorHex)
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectCategoryFilter(if (selected) null else cat.id) },
+                        label = { Text(cat.label(strings.language)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = accent.copy(alpha = 0.22f),
+                            selectedLabelColor = accent
+                        )
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenCategoryManager,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (strings.isArabic) "+ إدارة" else "+ Manage", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
         if (state.approvedDevices.isEmpty()) {
             item {
                 EmptyStateCard(
@@ -263,7 +310,11 @@ fun DevicesScreen(
             }
         } else {
             items(state.approvedDevices, key = { it.macAddress.ifBlank { it.ip } }) { device ->
-                ApprovedDeviceCard(device = device, onClick = { onSelectDevice(device) })
+                ApprovedDeviceCard(
+                    device = device,
+                    category = device.categoryId?.let { categoriesById[it] },
+                    onClick = { onSelectDevice(device) }
+                )
             }
         }
     }
@@ -273,6 +324,7 @@ fun DevicesScreen(
 @Composable
 private fun ApprovedDeviceCard(
     device: NetworkDevice,
+    category: DeviceCategory? = null,
     onClick: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -311,6 +363,47 @@ private fun ApprovedDeviceCard(
                         val badge = deviceSubtitleBadge(device, strings.isArabic)
                         if (badge.isNotBlank()) {
                             Text(badge, style = MaterialTheme.typography.labelSmall, color = SkyBlue)
+                        }
+                        if (category != null || device.safeDnsEnabled || device.customBlockedDomains.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(top = 2.dp)
+                            ) {
+                                category?.let { cat ->
+                                    val cColor = Color(cat.colorHex)
+                                    Surface(color = cColor.copy(alpha = 0.16f), shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            text = cat.label(strings.language),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cColor,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                if (device.safeDnsEnabled) {
+                                    Surface(color = RoseRed.copy(alpha = 0.14f), shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            text = if (strings.isArabic) "🛡️ +18" else "🛡️ Safe DNS",
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RoseRed,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                if (device.customBlockedDomains.isNotEmpty()) {
+                                    Surface(color = AmberWarn.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            text = if (strings.isArabic) "🌐 ${device.customBlockedDomains.size} موقع" else "🌐 ${device.customBlockedDomains.size} site(s)",
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AmberWarn
+                                        )
+                                    }
+                                }
+                            }
                         }
                         device.approvedAtMillis?.let { ts ->
                             Text(
@@ -513,7 +606,11 @@ fun SettingsScreen(
     onOpenSetupWizard: () -> Unit,
     onOpenQrShare: () -> Unit,
     onOpenQrImport: () -> Unit,
-    onCheckUpdates: () -> Unit
+    onCheckUpdates: () -> Unit,
+    onRefreshHealth: () -> Unit = {},
+    onPingRouter: () -> Unit = {},
+    onRebootRouter: () -> Unit = {},
+    onOpenTimeline: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val s = state.settings
@@ -550,6 +647,18 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 0. Router Health & Activity Timeline Card
+        RouterHealthCard(
+            routerInfo = state.routerInfo,
+            pingMs = state.routerPingMs,
+            isChecking = state.isCheckingHealth,
+            isRebooting = state.isRebootingRouter,
+            onRefreshHealth = onRefreshHealth,
+            onPing = onPingRouter,
+            onReboot = onRebootRouter,
+            onOpenTimeline = onOpenTimeline
+        )
+
         // 1. Language Switch (AR / EN)
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -889,9 +998,23 @@ private fun deviceSubtitleBadge(device: NetworkDevice, isArabic: Boolean): Strin
     return parts.joinToString(" • ")
 }
 
+private val RAW_MAC_REGEX = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+
 private fun deviceLocalizedTitle(device: NetworkDevice, isArabic: Boolean): String {
-    if (device.nickname.isBlank() && device.isRandomizedMac && device.resolvedName == "Private Wi-Fi Mobile") {
+    if (device.nickname.isNotBlank()) return device.nickname
+    if (device.isRandomizedMac && device.resolvedName == "Private Wi-Fi Mobile") {
         return if (isArabic) "موبايل بـ MAC عشوائي (Private Wi-Fi)" else "Mobile (Private Wi-Fi)"
     }
-    return device.displayName
+    val candidate = device.displayName.trim()
+    val isRawMacOrIp = candidate.equals(device.macAddress, ignoreCase = true) ||
+        RAW_MAC_REGEX.matches(candidate) ||
+        candidate.equals(device.ip, ignoreCase = true)
+    if (isRawMacOrIp) {
+        val rec = device.recommendedName(isArabic)
+        if (!rec.isNullOrBlank()) return rec
+        if (device.vendorName.isNotBlank()) {
+            return if (isArabic) "جهاز ${device.vendorName}" else "${device.vendorName} Device"
+        }
+    }
+    return candidate
 }

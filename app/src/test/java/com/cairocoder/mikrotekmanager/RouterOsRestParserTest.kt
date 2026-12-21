@@ -50,14 +50,14 @@ class RouterOsRestParserTest {
               {
                 ".id": "*A",
                 "active-address": "192.168.88.252",
-                "active-mac-address": "02:00:00:00:00:01",
+                "active-mac-address": "00:5F:67:17:6D:CE",
                 "address": "192.168.88.252",
                 "comment": "TP-Link WA1201",
                 "disabled": "false",
                 "dynamic": "false",
                 "host-name": "TL-WA1201",
                 "last-seen": "1m26s",
-                "mac-address": "02:00:00:00:00:01",
+                "mac-address": "00:5F:67:17:6D:CE",
                 "status": "bound"
               },
               {
@@ -68,7 +68,7 @@ class RouterOsRestParserTest {
                 "dynamic": "false",
                 "host-name": "moto-g56-5G",
                 "last-seen": "2d10h4m46s",
-                "mac-address": "02:00:00:00:00:02",
+                "mac-address": "E6:85:86:D6:39:A0",
                 "status": "waiting"
               },
               {
@@ -85,7 +85,7 @@ class RouterOsRestParserTest {
         """.trimIndent()
         val leases = RouterOsRestParser.parseDhcpLeases(leasesJson)
         assertEquals(3, leases.size)
-        assertEquals("02:00:00:00:00:01", leases[0].macAddress)
+        assertEquals("00:5F:67:17:6D:CE", leases[0].macAddress)
         assertFalse(leases[0].dynamic)
         assertEquals("waiting", leases[1].status)
         assertEquals("AA:BB:CC:DD:EE:FF", leases[2].macAddress)

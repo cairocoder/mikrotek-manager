@@ -38,11 +38,16 @@ import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -78,7 +83,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.cairocoder.mikrotekmanager.data.AppBlockCatalog
+import com.cairocoder.mikrotekmanager.data.DeviceCategory
+import com.cairocoder.mikrotekmanager.data.SafeDnsAndWebBlock
 import com.cairocoder.mikrotekmanager.model.ActiveRoute
+import com.cairocoder.mikrotekmanager.model.RouterApiBadgeStatus
 import com.cairocoder.mikrotekmanager.model.DataQuotaPreset
 import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
@@ -132,13 +140,14 @@ fun appBlockIcon(appId: String): ImageVector = when (appId) {
 }
 
 @Composable
-fun ConnectionBadge(route: ActiveRoute, isLoading: Boolean) {
+fun ConnectionBadge(status: RouterApiBadgeStatus) {
     val strings = LocalAppStrings.current
-    val (bg, dot, fg) = when (route) {
-        ActiveRoute.LOCAL -> Triple(Emerald.copy(alpha = 0.16f), Emerald, Emerald)
-        ActiveRoute.WIREGUARD -> Triple(SkyBlue.copy(alpha = 0.18f), SkyBlue, SkyBlue)
-        ActiveRoute.DEMO -> Triple(AmberWarn.copy(alpha = 0.18f), AmberWarn, AmberWarn)
-        ActiveRoute.DISCONNECTED -> Triple(RoseRed.copy(alpha = 0.18f), RoseRed, RoseRed)
+    val (bg, dot, fg) = when (status) {
+        RouterApiBadgeStatus.READY -> Triple(Emerald.copy(alpha = 0.16f), Emerald, Emerald)
+        RouterApiBadgeStatus.SYNCING -> Triple(SkyBlue.copy(alpha = 0.18f), SkyBlue, SkyBlue)
+        RouterApiBadgeStatus.RETRYING -> Triple(AmberWarn.copy(alpha = 0.18f), AmberWarn, AmberWarn)
+        RouterApiBadgeStatus.DEMO -> Triple(AmberWarn.copy(alpha = 0.18f), AmberWarn, AmberWarn)
+        RouterApiBadgeStatus.OFFLINE -> Triple(RoseRed.copy(alpha = 0.18f), RoseRed, RoseRed)
     }
 
     Surface(color = bg, shape = RoundedCornerShape(999.dp)) {
@@ -154,7 +163,7 @@ fun ConnectionBadge(route: ActiveRoute, isLoading: Boolean) {
                     .background(dot)
             )
             Text(
-                text = if (isLoading && route == ActiveRoute.DISCONNECTED) strings.vpnConnecting else route.badge(strings.language),
+                text = status.label(strings.language),
                 style = MaterialTheme.typography.labelMedium,
                 color = fg,
                 fontWeight = FontWeight.SemiBold
@@ -236,7 +245,12 @@ fun DeviceDetailSheet(
     isLookingUpOui: Boolean = false,
     onToggleAppBlock: (String, Boolean) -> Unit = { _, _ -> },
     onToggleCategoryBlock: (String, Boolean) -> Unit = { _, _ -> },
-    onLookupOnline: () -> Unit = {}
+    onLookupOnline: () -> Unit = {},
+    categories: List<DeviceCategory> = emptyList(),
+    onAssignCategory: (String?) -> Unit = {},
+    onToggleSafeDns: (Boolean) -> Unit = {},
+    onAddBlockedWebsite: (String) -> Unit = {},
+    onRemoveBlockedWebsite: (String) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     var nameInput by remember(device.macAddress) { mutableStateOf(device.displayName) }
@@ -246,6 +260,7 @@ fun DeviceDetailSheet(
     var bedtimeEnd by remember(device.macAddress, device.bedtimeSchedule) {
         mutableStateOf(device.bedtimeSchedule?.endTime ?: "07:00")
     }
+    var customSiteInput by remember(device.macAddress) { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -561,6 +576,140 @@ fun DeviceDetailSheet(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         Text(strings.resumeInternet)
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // 4b. Device Group / Category Selector
+            if (categories.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.Group, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (strings.isArabic) "المجموعة (التصنيف)" else "Device Group / Category",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = device.categoryId == null,
+                        onClick = { onAssignCategory(null) },
+                        label = { Text(if (strings.isArabic) "بدون مجموعة" else "None", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    categories.forEach { cat ->
+                        val selected = device.categoryId == cat.id
+                        val accent = Color(cat.colorHex)
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onAssignCategory(cat.id) },
+                            label = { Text(cat.label(strings.language), style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent.copy(alpha = 0.22f),
+                                selectedLabelColor = accent
+                            )
+                        )
+                    }
+                }
+                HorizontalDivider()
+            }
+
+            // 4c. Adult / +18 Content Filter (Safe DNS)
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (device.safeDnsEnabled) RoseRed.copy(alpha = 0.12f)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            Icons.Default.Security,
+                            contentDescription = null,
+                            tint = if (device.safeDnsEnabled) RoseRed else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column {
+                            Text(
+                                text = if (strings.isArabic) "حظر المواقع الإباحية ومحتوى +18 (Safe DNS)" else "Block Adult & +18 Sites (Safe DNS)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (strings.isArabic) "تحويل DNS إجباري لـ Cloudflare Family (1.1.1.3) + قفل DoT" else "Forces Cloudflare Family 1.1.1.3 + blocks DoT bypass",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = device.safeDnsEnabled,
+                        enabled = !isActionRunning,
+                        onCheckedChange = onToggleSafeDns
+                    )
+                }
+            }
+
+            // 4d. Custom Blocked Websites
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.Public, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(18.dp))
+                Text(
+                    text = if (strings.isArabic) "حظر مواقع مخصصة" else "Custom Blocked Websites",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = customSiteInput,
+                    onValueChange = { customSiteInput = it },
+                    placeholder = { Text("reddit.com") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        val normalized = SafeDnsAndWebBlock.normalizeDomain(customSiteInput)
+                        if (normalized != null) {
+                            onAddBlockedWebsite(normalized)
+                            customSiteInput = ""
+                        }
+                    },
+                    enabled = !isActionRunning && SafeDnsAndWebBlock.normalizeDomain(customSiteInput) != null
+                ) {
+                    Text(if (strings.isArabic) "حظر" else "Block")
+                }
+            }
+            if (device.customBlockedDomains.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    device.customBlockedDomains.forEach { dom ->
+                        InputChip(
+                            selected = true,
+                            onClick = { if (!isActionRunning) onRemoveBlockedWebsite(dom) },
+                            label = { LtrText(dom, style = MaterialTheme.typography.labelSmall) },
+                            trailingIcon = { Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                        )
                     }
                 }
             }

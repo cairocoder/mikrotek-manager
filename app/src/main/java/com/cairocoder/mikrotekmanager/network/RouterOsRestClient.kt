@@ -3,6 +3,7 @@ package com.cairocoder.mikrotekmanager.network
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NatRule
 import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
@@ -68,6 +69,56 @@ class RouterOsRestClient(
         runCatching {
             RouterOsRestParser.parseNeighbors(request("GET", "/ip/neighbor"))
         }.getOrDefault(emptyList())
+    }
+
+    override suspend fun getNatRules(): List<NatRule> = withContext(Dispatchers.IO) {
+        runCatching {
+            RouterOsRestParser.parseNatRules(request("GET", "/ip/firewall/nat"))
+        }.getOrDefault(emptyList())
+    }
+
+    override suspend fun getRouterHealth(): Pair<Int?, String> = withContext(Dispatchers.IO) {
+        runCatching {
+            RouterOsRestParser.parseHealth(request("GET", "/system/health"))
+        }.getOrDefault(null to "")
+    }
+
+    override suspend fun addSafeDnsNatRule(srcAddress: String, protocol: String, toAddress: String, comment: String) = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("chain", "dstnat")
+            .put("src-address", srcAddress)
+            .put("protocol", protocol)
+            .put("dst-port", "53")
+            .put("action", "dst-nat")
+            .put("to-addresses", toAddress)
+            .put("to-ports", "53")
+            .put("comment", comment)
+            .toString()
+        request("PUT", "/ip/firewall/nat", body)
+        Unit
+    }
+
+    override suspend fun removeNatRule(ruleId: String) = withContext(Dispatchers.IO) {
+        request("DELETE", "/ip/firewall/nat/$ruleId")
+        Unit
+    }
+
+    override suspend fun addDotDropRule(srcAddress: String, comment: String, placeBeforeId: String?) = withContext(Dispatchers.IO) {
+        val obj = JSONObject()
+            .put("chain", "forward")
+            .put("action", "drop")
+            .put("protocol", "tcp")
+            .put("dst-port", "853")
+            .put("src-address", srcAddress)
+            .put("comment", comment)
+        if (!placeBeforeId.isNullOrBlank()) obj.put("place-before", placeBeforeId)
+        request("PUT", "/ip/firewall/filter", obj.toString())
+        Unit
+    }
+
+    override suspend fun rebootRouter() = withContext(Dispatchers.IO) {
+        runCatching { request("POST", "/system/reboot", "{}") }
+        Unit
     }
 
     override suspend fun makeLeaseStatic(leaseId: String) = withContext(Dispatchers.IO) {

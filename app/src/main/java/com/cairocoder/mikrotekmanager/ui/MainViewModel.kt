@@ -11,7 +11,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cairocoder.mikrotekmanager.BuildConfig
 import android.content.Context
+import com.cairocoder.mikrotekmanager.data.ActivityEventType
+import com.cairocoder.mikrotekmanager.data.ActivityLogEntry
+import com.cairocoder.mikrotekmanager.data.ActivityLogStore
 import com.cairocoder.mikrotekmanager.data.AnalyticsAggregator
+import com.cairocoder.mikrotekmanager.data.DeviceCategory
+import com.cairocoder.mikrotekmanager.data.DeviceCategoryStore
+import com.cairocoder.mikrotekmanager.data.DeviceKnowledgeStore
+import com.cairocoder.mikrotekmanager.data.SafeDnsAndWebBlock
 import com.cairocoder.mikrotekmanager.data.AppBlockCatalog
 import com.cairocoder.mikrotekmanager.data.AnalyticsDatePreset
 import com.cairocoder.mikrotekmanager.data.AnalyticsReport
@@ -25,6 +32,7 @@ import com.cairocoder.mikrotekmanager.diagnostics.ConnectionErrorMapper
 import com.cairocoder.mikrotekmanager.diagnostics.ConnectionStep
 import com.cairocoder.mikrotekmanager.diagnostics.FriendlyConnectionError
 import com.cairocoder.mikrotekmanager.model.ActiveRoute
+import com.cairocoder.mikrotekmanager.model.RouterApiBadgeStatus
 import com.cairocoder.mikrotekmanager.model.ConnectionMode
 import com.cairocoder.mikrotekmanager.model.DeviceSortOption
 import com.cairocoder.mikrotekmanager.model.DeviceStatus
@@ -101,10 +109,26 @@ data class MainUiState(
     val isSyncingAnalytics: Boolean = false,
     val isLookingUpOui: Boolean = false,
     val searchQuery: String = "",
-    val selectedDeviceIp: String? = null
+    val selectedDeviceIp: String? = null,
+    val consecutiveRefreshFailures: Int = 0,
+    val categories: List<DeviceCategory> = DeviceCategoryStore.DEFAULT_CATEGORIES,
+    val selectedCategoryFilterId: String? = null,
+    val analyticsCategoryFilterId: String? = null,
+    val activityLog: List<ActivityLogEntry> = emptyList(),
+    val routerPingMs: Long? = null,
+    val isCheckingHealth: Boolean = false,
+    val isRebootingRouter: Boolean = false
 ) {
     val displayRoute: ActiveRoute
         get() = displayActiveRoute(activeRoute, vpnState == VpnConnectionState.CONNECTED)
+
+    val routerBadgeStatus: RouterApiBadgeStatus
+        get() = computeRouterBadgeStatus(
+            activeRoute = activeRoute,
+            isLoading = isLoading,
+            vpnConnected = vpnState == VpnConnectionState.CONNECTED,
+            consecutiveFailures = consecutiveRefreshFailures
+        )
 
     val pendingDevices: List<NetworkDevice>
         get() = devices.filter { it.status == DeviceStatus.PENDING }
@@ -112,8 +136,10 @@ data class MainUiState(
     val approvedDevices: List<NetworkDevice>
         get() {
             val q = searchQuery.trim().lowercase()
+            val catFilter = selectedCategoryFilterId
             val filtered = devices.filter { d ->
-                d.status == DeviceStatus.APPROVED && (
+                d.status == DeviceStatus.APPROVED &&
+                    (catFilter == null || d.categoryId == catFilter) && (
                     q.isEmpty() ||
                         d.displayName.lowercase().contains(q) ||
                         d.ip.contains(q) ||
@@ -156,6 +182,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = MikroTikRepository()
     private val usageHistoryStore = UsageHistoryStore(application)
     private val ouiCacheStore = OuiCacheStore(File(application.filesDir, "oui_cache_v1.json"))
+    private val knowledgeStore = DeviceKnowledgeStore(File(application.filesDir, "device_knowledge_v1.json"))
+    private val categoryStore = DeviceCategoryStore(File(application.filesDir, "device_categories_v1.json"))
+    private val activityLogStore = ActivityLogStore(File(application.filesDir, "activity_log_v1.json"))
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -163,7 +192,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showSetupWizard = !settingsStore.hasCompletedSetupWizard(),
             newDeviceNotificationsEnabled = settingsStore.loadNewDeviceNotificationsEnabled(),
             settings = settingsStore.load(),
-            vpnConfig = settingsStore.loadVpnConfig()
+            vpnConfig = settingsStore.loadVpnConfig(),
+            categories = categoryStore.getAll(),
+            activityLog = activityLogStore.getAll()
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -321,6 +352,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDeviceType(device: NetworkDevice, type: DeviceType) {
         settingsStore.saveDeviceType(device.macAddress, type)
+        knowledgeStore.recordDevice(
+            mac = device.macAddress,
+            name = device.displayName,
+            vendor = device.vendorName,
+            deviceType = type,
+            osHint = device.osHint
+        )
         _uiState.update { state ->
             state.copy(
                 devices = state.devices.map { d ->
@@ -364,12 +402,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             try {
                 val firstSeenMap = settingsStore.loadPendingFirstSeenMap()
+                val mergedVendors = LinkedHashMap<String, String>().apply {
+                    putAll(ouiCacheStore.getAllKnownVendors())
+                    putAll(knowledgeStore.getAllKnownVendors())
+                }
                 val snapshot = repository.fetchSnapshot(
                     settings = settings,
                     preferVpn = builtInVpnConnected(),
                     deviceTypesByMac = settingsStore.loadDeviceTypes(),
                     pendingFirstSeenByMac = firstSeenMap,
-                    onlineVendorsByOui = ouiCacheStore.getAllKnownVendors()
+                    onlineVendorsByOui = mergedVendors,
+                    knownDevicesByMac = knowledgeStore.getAllKnownDevices(),
+                    deviceCategoriesByMac = categoryStore.getDeviceCategoryMap()
                 )
                 val pending = snapshot.devices.filter { it.status == DeviceStatus.PENDING }
                 val syncedFirstSeen = settingsStore.syncPendingFirstSeen(pending.map { it.macAddress })
@@ -378,6 +422,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         d.copy(requestedAtMillis = syncedFirstSeen[d.macAddress.uppercase()] ?: d.requestedAtMillis)
                     } else d
                 }
+                knowledgeStore.learnFromDevices(devicesWithSyncedTs)
                 usageHistoryStore.recordSnapshot(devicesWithSyncedTs)
                 if (settings.demoMode) {
                     usageHistoryStore.seedDemoHistoryIfEmpty(devicesWithSyncedTs)
@@ -394,19 +439,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         defaultBlockEnabled = snapshot.defaultBlockEnabled,
                         isLoading = false,
                         errorMessage = null,
-                        apiFriendlyError = null
+                        apiFriendlyError = null,
+                        consecutiveRefreshFailures = 0
                     )
                 }
                 recomputeAnalyticsReport()
                 triggerOnlineOuiLookups(devicesWithSyncedTs)
             } catch (t: Throwable) {
                 val mapped = ConnectionErrorMapper.mapApiError(t)
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    val nextFailures = state.consecutiveRefreshFailures + 1
+                    val keepTransientRoute = builtInVpnConnected() &&
+                        nextFailures < 2 &&
+                        state.activeRoute != ActiveRoute.DISCONNECTED &&
+                        !state.settings.demoMode
+                    state.copy(
                         isLoading = false,
-                        activeRoute = if (it.settings.demoMode) ActiveRoute.DEMO else ActiveRoute.DISCONNECTED,
-                        errorMessage = "[${mapped.code}] ${mapped.title(it.language)}",
-                        apiFriendlyError = mapped
+                        consecutiveRefreshFailures = nextFailures,
+                        activeRoute = when {
+                            state.settings.demoMode -> ActiveRoute.DEMO
+                            keepTransientRoute -> state.activeRoute
+                            else -> ActiveRoute.DISCONNECTED
+                        },
+                        errorMessage = if (keepTransientRoute) null else "[${mapped.code}] ${mapped.title(state.language)}",
+                        apiFriendlyError = if (keepTransientRoute) state.apiFriendlyError else mapped
                     )
                 }
             }
@@ -733,12 +789,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun approveDevice(device: NetworkDevice) {
         runAction(if (_uiState.value.language == AppLanguage.EN) "Allowed ${device.displayName}" else "تم قبول ${device.displayName} وفتح الإنترنت له") {
             repository.approveDevice(_uiState.value.settings, device)
+            recordActivity(
+                ActivityEventType.DEVICE_APPROVED,
+                "تم السماح للجهاز بالاتصال",
+                "Allowed device onto network",
+                device.displayName,
+                device.macAddress
+            )
         }
     }
 
     fun rejectDevice(device: NetworkDevice) {
         runAction(if (_uiState.value.language == AppLanguage.EN) "Blocked ${device.displayName}" else "تم حظر ${device.displayName} من الإنترنت") {
             repository.rejectDevice(_uiState.value.settings, device)
+            recordActivity(
+                ActivityEventType.DEVICE_BLOCKED,
+                "تم حظر الجهاز من الإنترنت",
+                "Blocked device from internet",
+                device.displayName,
+                device.macAddress
+            )
         }
     }
 
@@ -746,6 +816,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (newName.isBlank()) return
         runAction(if (_uiState.value.language == AppLanguage.EN) "Renamed to $newName" else "تم تغيير اسم الجهاز إلى $newName") {
             repository.renameDevice(_uiState.value.settings, device, newName)
+            knowledgeStore.recordDevice(
+                mac = device.macAddress,
+                name = newName.trim(),
+                vendor = device.vendorName,
+                deviceType = device.deviceType,
+                osHint = device.osHint
+            )
         }
     }
 
@@ -764,12 +841,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun pauseDevice(device: NetworkDevice, timeout: String) {
         runAction(if (_uiState.value.language == AppLanguage.EN) "Paused ${device.displayName} for $timeout" else "تم إيقاف الإنترنت مؤقتًا لـ ${device.displayName} ($timeout)") {
             repository.pauseDevice(_uiState.value.settings, device, timeout, builtInVpnConnected())
+            recordActivity(
+                ActivityEventType.DEVICE_PAUSED,
+                "إيقاف مؤقت للإنترنت ($timeout)",
+                "Paused internet ($timeout)",
+                device.displayName,
+                device.macAddress
+            )
         }
     }
 
     fun resumeDevice(device: NetworkDevice) {
         runAction(if (_uiState.value.language == AppLanguage.EN) "Resumed ${device.displayName}" else "تم استئناف الإنترنت لـ ${device.displayName}") {
             repository.resumeDevice(_uiState.value.settings, device, builtInVpnConnected())
+            recordActivity(
+                ActivityEventType.DEVICE_UNPAUSED,
+                "استئناف الإنترنت للجهاز",
+                "Resumed internet for device",
+                device.displayName,
+                device.macAddress
+            )
         }
     }
 
@@ -824,15 +915,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val st = _uiState.value
         val records = usageHistoryStore.loadRange(st.analyticsFromDate, st.analyticsToDate)
         val liveByKey = st.devices.associateBy { UsageHistoryStore.deviceKey(it.macAddress, it.ip) }
+        val catsById = st.categories.associateBy { it.id }
         val report = AnalyticsAggregator.buildReport(
             records = records,
             fromDate = st.analyticsFromDate,
             toDate = st.analyticsToDate,
             sortOption = st.analyticsSort,
             searchQuery = st.analyticsSearchQuery,
-            liveDevicesByKey = liveByKey
+            liveDevicesByKey = liveByKey,
+            selectedCategoryId = st.analyticsCategoryFilterId,
+            categoriesById = catsById,
+            deviceCategoriesByMac = categoryStore.getDeviceCategoryMap()
         )
         _uiState.update { it.copy(analyticsReport = report) }
+    }
+
+    fun selectDeviceCategoryFilter(categoryId: String?) {
+        _uiState.update { it.copy(selectedCategoryFilterId = categoryId) }
+    }
+
+    fun selectAnalyticsCategoryFilter(categoryId: String?) {
+        _uiState.update { it.copy(analyticsCategoryFilterId = categoryId) }
+        recomputeAnalyticsReport()
     }
 
     fun setAnalyticsDateRange(from: LocalDate, to: LocalDate, preset: AnalyticsDatePreset? = null) {
@@ -976,6 +1080,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 block = block,
                 preferVpn = builtInVpnConnected()
             )
+            recordActivity(
+                ActivityEventType.APP_BLOCK_CHANGED,
+                if (block) "حظر تطبيق ${app.labelAr}" else "إلغاء حظر تطبيق ${app.labelAr}",
+                if (block) "Blocked ${app.labelEn}" else "Unblocked ${app.labelEn}",
+                device.displayName,
+                device.macAddress
+            )
         }
     }
 
@@ -1005,7 +1116,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun triggerOnlineOuiLookups(devices: List<NetworkDevice>) {
         if (ouiLookupJob?.isActive == true) return
         val unknownMacs = devices
-            .filter { !it.isRandomizedMac && it.vendorName.isBlank() && it.macAddress.isNotBlank() }
+            .filter { d ->
+                !d.isRandomizedMac &&
+                    d.vendorName.isBlank() &&
+                    d.macAddress.isNotBlank() &&
+                    (OuiOnlineLookup.normalizeOui6(d.macAddress)?.let { knowledgeStore.getVendor(it) } == null)
+            }
             .map { it.macAddress }
         if (unknownMacs.isEmpty()) return
 
@@ -1047,6 +1163,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else null
 
             if (!vendor.isNullOrBlank() && oui6 != null) {
+                val classifiedType = DeviceIdentifier.classifyVendor(vendor)?.defaultType ?: DeviceType.OTHER
+                knowledgeStore.recordVendor(oui6, vendor, classifiedType, source = "online")
                 applyOnlineVendorsToUiState(mapOf(oui6 to vendor))
                 val classified = DeviceIdentifier.classifyVendor(vendor)?.vendorName ?: vendor
                 _uiState.update {
@@ -1075,6 +1193,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyOnlineVendorsToUiState(discovered: Map<String, String>) {
+        for ((oui6, vendorName) in discovered) {
+            val classified = DeviceIdentifier.classifyVendor(vendorName)
+            knowledgeStore.recordVendor(
+                oui6 = oui6,
+                vendor = classified?.vendorName ?: vendorName,
+                deviceType = classified?.defaultType ?: DeviceType.OTHER,
+                source = "online"
+            )
+        }
         val savedTypes = settingsStore.loadDeviceTypes()
         _uiState.update { state ->
             state.copy(
@@ -1103,18 +1230,328 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- Categories, Safe DNS (+18), Custom Website Blocker, Router Health & Activity Log ---
+
+    private fun recordActivity(
+        type: ActivityEventType,
+        detailAr: String,
+        detailEn: String,
+        deviceName: String = "",
+        macAddress: String = ""
+    ) {
+        activityLogStore.log(type, detailAr, detailEn, deviceName, macAddress)
+        _uiState.update { it.copy(activityLog = activityLogStore.getAll()) }
+    }
+
+    fun clearActivityLog() {
+        activityLogStore.clear()
+        _uiState.update { it.copy(activityLog = emptyList()) }
+    }
+
+    fun createCategory(nameAr: String, nameEn: String, colorHex: Long) {
+        val created = categoryStore.createCategory(nameAr, nameEn, colorHex)
+        _uiState.update {
+            it.copy(
+                categories = categoryStore.getAll(),
+                snackbarMessage = if (it.language == AppLanguage.EN) "Created group ${created.nameEn}" else "تم إنشاء مجموعة ${created.nameAr}"
+            )
+        }
+        recomputeAnalyticsReport()
+    }
+
+    fun updateCategory(category: DeviceCategory) {
+        categoryStore.updateCategory(category)
+        _uiState.update {
+            it.copy(
+                categories = categoryStore.getAll(),
+                snackbarMessage = if (it.language == AppLanguage.EN) "Saved group ${category.nameEn}" else "تم حفظ إعدادات مجموعة ${category.nameAr}"
+            )
+        }
+        recomputeAnalyticsReport()
+    }
+
+    fun deleteCategory(categoryId: String) {
+        val deleted = categoryStore.deleteCategory(categoryId)
+        if (deleted) {
+            _uiState.update { st ->
+                st.copy(
+                    categories = categoryStore.getAll(),
+                    selectedCategoryFilterId = if (st.selectedCategoryFilterId == categoryId) null else st.selectedCategoryFilterId,
+                    analyticsCategoryFilterId = if (st.analyticsCategoryFilterId == categoryId) null else st.analyticsCategoryFilterId,
+                    devices = st.devices.map { if (it.categoryId == categoryId) it.copy(categoryId = null) else it },
+                    snackbarMessage = if (st.language == AppLanguage.EN) "Group deleted" else "تم حذف المجموعة"
+                )
+            }
+            recomputeAnalyticsReport()
+        }
+    }
+
+    fun assignDeviceCategory(device: NetworkDevice, categoryId: String?) {
+        categoryStore.assignDeviceToCategory(device.macAddress, categoryId)
+        knowledgeStore.recordDevice(
+            mac = device.macAddress,
+            name = device.displayName,
+            vendor = device.vendorName,
+            deviceType = device.deviceType,
+            osHint = device.osHint,
+            categoryId = categoryId,
+            updateCategory = true
+        )
+        val cat = categoryId?.let { categoryStore.getById(it) }
+        _uiState.update { st ->
+            st.copy(
+                devices = st.devices.map { d ->
+                    if (d.macAddress.equals(device.macAddress, ignoreCase = true)) d.copy(categoryId = categoryId) else d
+                }
+            )
+        }
+        recomputeAnalyticsReport()
+        recordActivity(
+            ActivityEventType.CATEGORY_CHANGED,
+            if (cat != null) "نقل الجهاز إلى مجموعة ${cat.nameAr}" else "إزالة الجهاز من المجموعة",
+            if (cat != null) "Moved device to ${cat.nameEn}" else "Removed device from group",
+            device.displayName,
+            device.macAddress
+        )
+        if (cat != null && cat.hasAnyRestriction) {
+            val lang = _uiState.value.language
+            runAction(
+                if (lang == AppLanguage.EN) "Assigned to ${cat.nameEn} & applied restrictions"
+                else "تم نقل الجهاز لمجموعة ${cat.nameAr} وتطبيق قيودها"
+            ) {
+                repository.applyCategoryRestrictionsToDevice(
+                    settings = _uiState.value.settings,
+                    device = device,
+                    category = cat,
+                    preferVpn = builtInVpnConnected()
+                )
+            }
+        } else {
+            val lang = _uiState.value.language
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (cat != null) {
+                        if (lang == AppLanguage.EN) "Assigned to ${cat.nameEn}" else "تم نقل الجهاز إلى ${cat.nameAr}"
+                    } else {
+                        if (lang == AppLanguage.EN) "Removed from group" else "تمت إزالة الجهاز من المجموعة"
+                    }
+                )
+            }
+        }
+    }
+
+    fun applyCategoryToAllDevices(category: DeviceCategory) {
+        categoryStore.updateCategory(category)
+        _uiState.update { it.copy(categories = categoryStore.getAll()) }
+        val targets = _uiState.value.devices.filter {
+            it.status == DeviceStatus.APPROVED && it.categoryId == category.id
+        }
+        val lang = _uiState.value.language
+        if (targets.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (lang == AppLanguage.EN) "No approved devices in ${category.nameEn}"
+                    else "لا توجد أجهزة في مجموعة ${category.nameAr}"
+                )
+            }
+            return
+        }
+        runAction(
+            if (lang == AppLanguage.EN) "Applied ${category.nameEn} rules to ${targets.size} device(s)"
+            else "تم تطبيق قيود ${category.nameAr} على ${targets.size} جهاز"
+        ) {
+            for (d in targets) {
+                repository.applyCategoryRestrictionsToDevice(
+                    settings = _uiState.value.settings,
+                    device = d,
+                    category = category,
+                    preferVpn = builtInVpnConnected()
+                )
+            }
+            recordActivity(
+                ActivityEventType.CATEGORY_RULES_APPLIED,
+                "تطبيق قيود مجموعة ${category.nameAr} على ${targets.size} جهاز",
+                "Applied ${category.nameEn} rules to ${targets.size} device(s)"
+            )
+        }
+    }
+
+    fun pauseCategoryDevices(category: DeviceCategory, pause: Boolean, timeout: String = "2h") {
+        val targets = _uiState.value.devices.filter {
+            it.status == DeviceStatus.APPROVED && it.categoryId == category.id
+        }
+        val lang = _uiState.value.language
+        if (targets.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (lang == AppLanguage.EN) "No devices in ${category.nameEn}"
+                    else "لا توجد أجهزة في مجموعة ${category.nameAr}"
+                )
+            }
+            return
+        }
+        val msg = if (pause) {
+            if (lang == AppLanguage.EN) "Paused ${targets.size} device(s) in ${category.nameEn}"
+            else "تم إيقاف الإنترنت عن ${targets.size} جهاز في ${category.nameAr}"
+        } else {
+            if (lang == AppLanguage.EN) "Resumed ${targets.size} device(s) in ${category.nameEn}"
+            else "تم استئناف الإنترنت لـ ${targets.size} جهاز في ${category.nameAr}"
+        }
+        runAction(msg) {
+            for (d in targets) {
+                if (pause) {
+                    repository.pauseDevice(_uiState.value.settings, d, timeout, builtInVpnConnected())
+                } else {
+                    repository.resumeDevice(_uiState.value.settings, d, builtInVpnConnected())
+                }
+            }
+            recordActivity(
+                if (pause) ActivityEventType.DEVICE_PAUSED else ActivityEventType.DEVICE_UNPAUSED,
+                if (pause) "إيقاف مؤقت لكل أجهزة ${category.nameAr}" else "استئناف الإنترنت لكل أجهزة ${category.nameAr}",
+                if (pause) "Paused all devices in ${category.nameEn}" else "Resumed all devices in ${category.nameEn}"
+            )
+        }
+    }
+
+    fun setDeviceSafeDns(device: NetworkDevice, enabled: Boolean) {
+        val lang = _uiState.value.language
+        val msg = if (enabled) {
+            if (lang == AppLanguage.EN) "Enabled +18 Safe DNS filter for ${device.displayName}"
+            else "تم تفعيل حظر المواقع الإباحية (+18) لـ ${device.displayName}"
+        } else {
+            if (lang == AppLanguage.EN) "Disabled +18 Safe DNS filter for ${device.displayName}"
+            else "تم إيقاف حظر المواقع الإباحية (+18) لـ ${device.displayName}"
+        }
+        runAction(msg) {
+            repository.setDeviceSafeDns(_uiState.value.settings, device, enabled, builtInVpnConnected())
+            recordActivity(
+                ActivityEventType.SAFE_DNS_CHANGED,
+                if (enabled) "تفعيل حظر المواقع الإباحية (+18 Safe DNS)" else "إيقاف حظر المواقع الإباحية (+18)",
+                if (enabled) "Enabled +18 Safe DNS filter" else "Disabled +18 Safe DNS filter",
+                device.displayName,
+                device.macAddress
+            )
+        }
+    }
+
+    fun setDeviceCustomWebsiteBlock(device: NetworkDevice, rawDomain: String, block: Boolean) {
+        val lang = _uiState.value.language
+        val normalized = SafeDnsAndWebBlock.normalizeDomain(rawDomain)
+        if (normalized == null) {
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (lang == AppLanguage.EN) "Enter a valid domain (e.g. reddit.com)"
+                    else "أدخل اسم موقع صحيح (مثل reddit.com)"
+                )
+            }
+            return
+        }
+        val msg = if (block) {
+            if (lang == AppLanguage.EN) "Blocked $normalized on ${device.displayName}"
+            else "تم حظر موقع $normalized عن ${device.displayName}"
+        } else {
+            if (lang == AppLanguage.EN) "Unblocked $normalized on ${device.displayName}"
+            else "تم إلغاء حظر موقع $normalized عن ${device.displayName}"
+        }
+        runAction(msg) {
+            repository.setDeviceCustomWebsiteBlock(_uiState.value.settings, device, normalized, block, builtInVpnConnected())
+            recordActivity(
+                ActivityEventType.WEB_BLOCK_CHANGED,
+                if (block) "حظر موقع مخصص: $normalized" else "إلغاء حظر موقع: $normalized",
+                if (block) "Blocked custom site: $normalized" else "Unblocked custom site: $normalized",
+                device.displayName,
+                device.macAddress
+            )
+        }
+    }
+
+    fun refreshRouterHealth() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingHealth = true) }
+            try {
+                val info = repository.fetchRouterHealth(_uiState.value.settings, builtInVpnConnected())
+                _uiState.update { it.copy(routerInfo = info, isCheckingHealth = false) }
+            } catch (_: Throwable) {
+                _uiState.update { it.copy(isCheckingHealth = false) }
+            }
+        }
+    }
+
+    fun pingRouter() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingHealth = true) }
+            try {
+                val ms = repository.pingRouterLatencyMs(_uiState.value.settings, builtInVpnConnected())
+                val info = runCatching { repository.fetchRouterHealth(_uiState.value.settings, builtInVpnConnected()) }.getOrNull()
+                _uiState.update {
+                    it.copy(
+                        routerPingMs = ms,
+                        routerInfo = info ?: it.routerInfo,
+                        isCheckingHealth = false,
+                        snackbarMessage = if (it.language == AppLanguage.EN) "Router ping: ${ms} ms" else "استجابة الراوتر: ${ms} مللي ثانية"
+                    )
+                }
+            } catch (t: Throwable) {
+                val mapped = ConnectionErrorMapper.mapApiError(t)
+                _uiState.update {
+                    it.copy(
+                        isCheckingHealth = false,
+                        routerPingMs = null,
+                        snackbarMessage = "[${mapped.code}] ${mapped.title(it.language)}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun rebootRouter() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRebootingRouter = true) }
+            try {
+                repository.rebootRouter(_uiState.value.settings, builtInVpnConnected())
+                recordActivity(
+                    ActivityEventType.ROUTER_REBOOTED,
+                    "تم إرسال أمر إعادة تشغيل الراوتر",
+                    "Sent reboot command to router"
+                )
+                _uiState.update {
+                    it.copy(
+                        isRebootingRouter = false,
+                        snackbarMessage = if (it.language == AppLanguage.EN) "Router is rebooting… reconnect in ~45s"
+                        else "جاري إعادة تشغيل الراوتر… سيعود للعمل خلال 45 ثانية"
+                    )
+                }
+            } catch (t: Throwable) {
+                val mapped = ConnectionErrorMapper.mapApiError(t)
+                _uiState.update {
+                    it.copy(
+                        isRebootingRouter = false,
+                        snackbarMessage = "[${mapped.code}] ${mapped.title(it.language)}"
+                    )
+                }
+            }
+        }
+    }
+
     private fun runAction(successMessage: String, block: suspend () -> Unit) {
         viewModelScope.launch {
             _uiState.update { it.copy(isActionRunning = true) }
             try {
                 block()
+                val mergedVendors = LinkedHashMap<String, String>().apply {
+                    putAll(ouiCacheStore.getAllKnownVendors())
+                    putAll(knowledgeStore.getAllKnownVendors())
+                }
                 val snapshot = repository.fetchSnapshot(
                     settings = _uiState.value.settings,
                     preferVpn = builtInVpnConnected(),
                     deviceTypesByMac = settingsStore.loadDeviceTypes(),
                     pendingFirstSeenByMac = settingsStore.loadPendingFirstSeenMap(),
-                    onlineVendorsByOui = ouiCacheStore.getAllKnownVendors()
+                    onlineVendorsByOui = mergedVendors,
+                    knownDevicesByMac = knowledgeStore.getAllKnownDevices(),
+                    deviceCategoriesByMac = categoryStore.getDeviceCategoryMap()
                 )
+                knowledgeStore.learnFromDevices(snapshot.devices)
                 _uiState.update {
                     it.copy(
                         devices = snapshot.devices,
@@ -1123,9 +1560,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         defaultBlockRuleId = snapshot.defaultBlockRuleId,
                         defaultBlockEnabled = snapshot.defaultBlockEnabled,
                         isActionRunning = false,
+                        consecutiveRefreshFailures = 0,
                         snackbarMessage = successMessage
                     )
                 }
+                recomputeAnalyticsReport()
             } catch (t: Throwable) {
                 val mapped = ConnectionErrorMapper.mapApiError(t)
                 _uiState.update {
@@ -1137,6 +1576,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+}
+
+fun computeRouterBadgeStatus(
+    activeRoute: ActiveRoute,
+    isLoading: Boolean,
+    vpnConnected: Boolean,
+    consecutiveFailures: Int
+): RouterApiBadgeStatus {
+    return when {
+        activeRoute == ActiveRoute.DEMO -> RouterApiBadgeStatus.DEMO
+        vpnConnected && consecutiveFailures == 1 -> RouterApiBadgeStatus.RETRYING
+        isLoading && activeRoute == ActiveRoute.DISCONNECTED -> RouterApiBadgeStatus.SYNCING
+        activeRoute == ActiveRoute.DISCONNECTED -> RouterApiBadgeStatus.OFFLINE
+        else -> RouterApiBadgeStatus.READY
     }
 }
 

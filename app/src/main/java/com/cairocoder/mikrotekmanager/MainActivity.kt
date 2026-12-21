@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -71,7 +72,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.cairocoder.mikrotekmanager.notifications.NewDeviceMonitorWorker
 import com.cairocoder.mikrotekmanager.notifications.NewDeviceNotifier
+import com.cairocoder.mikrotekmanager.ui.ActivityTimelineSheet
 import com.cairocoder.mikrotekmanager.ui.AnalyticsScreen
+import com.cairocoder.mikrotekmanager.ui.CategoryManagerSheet
+import com.cairocoder.mikrotekmanager.ui.SplashOverlay
 import com.cairocoder.mikrotekmanager.ui.BlockedScreen
 import com.cairocoder.mikrotekmanager.ui.ConnectionBadge
 import com.cairocoder.mikrotekmanager.ui.DeviceDetailSheet
@@ -118,6 +122,9 @@ private fun MikrotekApp(vm: MainViewModel) {
     val context = LocalContext.current
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var showSplash by remember { mutableStateOf(true) }
+    var showCategoryManager by remember { mutableStateOf(false) }
+    var showActivityTimeline by remember { mutableStateOf(false) }
     var showVpnLogs by remember { mutableStateOf(false) }
     var showQrShare by remember { mutableStateOf(false) }
     var showQrImport by remember { mutableStateOf(false) }
@@ -200,6 +207,7 @@ private fun MikrotekApp(vm: MainViewModel) {
             return@CompositionLocalProvider
         }
 
+        Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -216,7 +224,10 @@ private fun MikrotekApp(vm: MainViewModel) {
                         }
                     },
                     actions = {
-                        ConnectionBadge(route = state.displayRoute, isLoading = state.isLoading)
+                        ConnectionBadge(status = state.routerBadgeStatus)
+                        IconButton(onClick = { showActivityTimeline = true }) {
+                            Icon(Icons.Default.History, contentDescription = if (strings.isArabic) "سجل النشاط" else "Activity")
+                        }
                         IconButton(onClick = { vm.refresh(silent = false) }) {
                             if (state.isLoading) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -364,13 +375,16 @@ private fun MikrotekApp(vm: MainViewModel) {
                         1 -> DevicesScreen(
                             state = state,
                             onSearchChange = vm::setSearchQuery,
-                            onSelectDevice = { vm.selectDevice(it.ip) }
+                            onSelectDevice = { vm.selectDevice(it.ip) },
+                            onSelectCategoryFilter = vm::selectDeviceCategoryFilter,
+                            onOpenCategoryManager = { showCategoryManager = true }
                         )
                         2 -> AnalyticsScreen(
                             state = state,
                             onSelectDateRange = { from, to -> vm.setAnalyticsDateRange(from, to) },
                             onSelectPreset = vm::selectAnalyticsPreset,
                             onSelectSort = vm::setAnalyticsSort,
+                            onSelectCategoryFilter = vm::selectAnalyticsCategoryFilter,
                             onSearchChange = vm::setAnalyticsSearchQuery,
                             onSyncRouter = { vm.syncRouterAnalytics(silent = false) },
                             onEnableRouterCollector = vm::enableRouterUsageCollector,
@@ -398,7 +412,11 @@ private fun MikrotekApp(vm: MainViewModel) {
                             onOpenSetupWizard = vm::openSetupWizard,
                             onOpenQrShare = { showQrShare = true },
                             onOpenQrImport = { showQrImport = true },
-                            onCheckUpdates = { vm.checkForUpdates(silent = false) }
+                            onCheckUpdates = { vm.checkForUpdates(silent = false) },
+                            onRefreshHealth = vm::refreshRouterHealth,
+                            onPingRouter = vm::pingRouter,
+                            onRebootRouter = vm::rebootRouter,
+                            onOpenTimeline = { showActivityTimeline = true }
                         )
                     }
                 }
@@ -425,7 +443,34 @@ private fun MikrotekApp(vm: MainViewModel) {
                 isLookingUpOui = state.isLookingUpOui,
                 onToggleAppBlock = { appId, block -> vm.toggleAppBlock(device, appId, block) },
                 onToggleCategoryBlock = { catId, block -> vm.toggleCategoryBlock(device, catId, block) },
-                onLookupOnline = { vm.lookupDeviceOnline(device) }
+                onLookupOnline = { vm.lookupDeviceOnline(device) },
+                categories = state.categories,
+                onAssignCategory = { catId -> vm.assignDeviceCategory(device, catId) },
+                onToggleSafeDns = { enabled -> vm.setDeviceSafeDns(device, enabled) },
+                onAddBlockedWebsite = { dom -> vm.setDeviceCustomWebsiteBlock(device, dom, true) },
+                onRemoveBlockedWebsite = { dom -> vm.setDeviceCustomWebsiteBlock(device, dom, false) }
+            )
+        }
+
+        if (showCategoryManager) {
+            CategoryManagerSheet(
+                categories = state.categories,
+                devices = state.devices,
+                isBusy = state.isActionRunning,
+                onCreateCategory = vm::createCategory,
+                onUpdateCategory = vm::updateCategory,
+                onDeleteCategory = vm::deleteCategory,
+                onApplyToAllDevices = vm::applyCategoryToAllDevices,
+                onPauseCategory = { cat, pause -> vm.pauseCategoryDevices(cat, pause) },
+                onDismiss = { showCategoryManager = false }
+            )
+        }
+
+        if (showActivityTimeline) {
+            ActivityTimelineSheet(
+                entries = state.activityLog,
+                onClear = vm::clearActivityLog,
+                onDismiss = { showActivityTimeline = false }
             )
         }
 
@@ -453,5 +498,11 @@ private fun MikrotekApp(vm: MainViewModel) {
                 onDismiss = { showQrImport = false }
             )
         }
+
+        SplashOverlay(
+            visible = showSplash,
+            onFinished = { showSplash = false }
+        )
+        } // end root Box
     }
 }
