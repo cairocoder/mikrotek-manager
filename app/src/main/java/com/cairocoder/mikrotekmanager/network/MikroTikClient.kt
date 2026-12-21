@@ -30,4 +30,9 @@ interface MikroTikClient {
     suspend fun addFirewallFilterRule(chain: String, action: String, srcMacAddress: String, time: String, comment: String) {}
     suspend fun removeFirewallFilterRule(ruleId: String) {}
     suspend fun ensureQuotaEnforcerScheduler(name: String, interval: String, scriptSource: String) {}
+
+    suspend fun getSystemScriptSource(name: String): String? = null
+    suspend fun upsertSystemScript(name: String, source: String, comment: String = "") {}
+    suspend fun hasSystemScheduler(name: String): Boolean = false
+    suspend fun ensureSystemScheduler(name: String, interval: String, onEvent: String, comment: String) {}
 }

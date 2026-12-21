@@ -102,7 +102,7 @@ fun PendingScreen(
                     onSwitchTab(1)
                 }
                 SummaryStatCard(strings.tabBlocked, state.blockedDevices.size.toString(), RoseRed, Modifier.weight(1f)) {
-                    onSwitchTab(2)
+                    onSwitchTab(3)
                 }
             }
         }

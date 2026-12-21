@@ -1,6 +1,12 @@
-# Mikrotek Manager User Guide — v1.4.0
+# Mikrotek Manager User Guide — v1.5.0
 
-## What's New in v1.4.0
+## What's New in v1.5.0
+- **Dedicated In-App Analytics Tab:** Filter per-device and total network consumption by **From Date → To Date** with quick presets (`Today`, `Yesterday`, `7 Days`, `30 Days`, `This Month`).
+- **Total Summary & Interactive Daily Bar Chart:** Shows Total Usage, Download/Upload split, Active Devices, Daily Average, and a tap-to-inspect daily bar chart.
+- **Per-Device Breakdown & CSV Export:** Search & sort devices (Top Usage, Download, Upload, Name), inspect each device's percentage share and day-by-day breakdown sheet, and share/export **CSV** for the selected range.
+- **Hybrid Ledger + Optional 1-Tap 24/7 Router-Side Collector:** Reboot-safe local daily ledger (180-day retention, works offline) plus optional 1-tap RouterOS 24/7 logging (`mikrotek_usage_collector` + `mikrotek_usage_db`) with deduplicated `max(local, router)` merging.
+
+## Previous Highlights (v1.4.0)
 - **Timestamps on Every Tab:** Shows exact arrival time on **Pending Requests**, approval time on **Approved Devices**, and block time on **Blocked Devices** using local first-seen tracking, RouterOS native `creation-time`, and clean `@ts=` tags.
 - **Seamless Network-Switch Recovery:** Generation-guarded OpenVPN 3 teardown, 18s connect watchdog, `ConnectivityManager.NetworkCallback`, and OkHttp connection-pool eviction eliminate stuck connections when moving from offline/VPN-blocked networks to working networks.
 - **Deep Device Identification:** Offline 220+ IEEE OUI vendor database + DHCP `class-id` OS detection + Private Wi-Fi randomized MAC detection so devices show clean names & vendor badges instead of `localhost`.

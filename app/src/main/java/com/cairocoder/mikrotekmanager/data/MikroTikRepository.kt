@@ -28,6 +28,72 @@ class MikroTikRepository(
     )
 
     companion object {
+        const val USAGE_COLLECTOR_SCHEDULER = "mikrotek_usage_collector"
+        const val USAGE_DB_SCRIPT = "mikrotek_usage_db"
+
+        fun buildRouterUsageCollectorScript(): String {
+            val d = '$'
+            return """
+                :local rawDate [/system clock get date]
+                :local today ""
+                :if ([:find ${d}rawDate "-"] = 4) do={
+                    :set today ${d}rawDate
+                } else={
+                    :local mStr [:pick ${d}rawDate 0 3]
+                    :local dStr [:pick ${d}rawDate 4 6]
+                    :local yStr [:pick ${d}rawDate 7 11]
+                    :local months {"jan"="01";"feb"="02";"mar"="03";"apr"="04";"may"="05";"jun"="06";"jul"="07";"aug"="08";"sep"="09";"oct"="10";"nov"="11";"dec"="12"}
+                    :local mNum (${d}months->${d}mStr)
+                    :set today (${d}yStr . "-" . ${d}mNum . "-" . ${d}dStr)
+                }
+                :local dbName "mikrotek_usage_db"
+                :local curSrc ""
+                :if ([:len [/system script find name=${d}dbName]] > 0) do={
+                    :set curSrc [/system script get [find name=${d}dbName] source]
+                }
+                :local kept ""
+                :local lineCount 0
+                :local pos 0
+                :local srcLen [:len ${d}curSrc]
+                :while (${d}pos < ${d}srcLen) do={
+                    :local nl [:find ${d}curSrc "\n" ${d}pos]
+                    :local line ""
+                    :if ([:typeof ${d}nl] = "num") do={
+                        :set line [:pick ${d}curSrc ${d}pos ${d}nl]
+                        :set pos (${d}nl + 1)
+                    } else={
+                        :set line [:pick ${d}curSrc ${d}pos ${d}srcLen]
+                        :set pos ${d}srcLen
+                    }
+                    :if ([:len ${d}line] > 12 && [:pick ${d}line 0 10] != ${d}today && ${d}lineCount < 450) do={
+                        :set kept (${d}kept . ${d}line . "\n")
+                        :set lineCount (${d}lineCount + 1)
+                    }
+                }
+                :local out (${d}kept)
+                :foreach q in=[/queue simple find where disabled=no] do={
+                    :local tgt [/queue simple get ${d}q target]
+                    :local sl [:find ${d}tgt "/"]
+                    :local ip ${d}tgt
+                    :if ([:typeof ${d}sl] = "num") do={ :set ip [:pick ${d}tgt 0 ${d}sl] }
+                    :local bStr [/queue simple get ${d}q bytes]
+                    :local bSl [:find ${d}bStr "/"]
+                    :if ([:typeof ${d}bSl] = "num") do={
+                        :local upB [:tonum [:pick ${d}bStr 0 ${d}bSl]]
+                        :local dnB [:tonum [:pick ${d}bStr (${d}bSl + 1) [:len ${d}bStr]]]
+                        :if (${d}dnB > 0 || ${d}upB > 0) do={
+                            :set out (${d}out . ${d}today . "|" . ${d}ip . "|" . ${d}dnB . "|" . ${d}upB . "\n")
+                        }
+                    }
+                }
+                :if ([:len [/system script find name=${d}dbName]] > 0) do={
+                    /system script set [find name=${d}dbName] source=${d}out
+                } else={
+                    /system script add name=${d}dbName source=${d}out comment="Mikrotek Manager 24/7 Usage DB"
+                }
+            """.trimIndent()
+        }
+
         fun defaultBuildClient(settings: RouterSettings, host: String, timeoutSec: Long): MikroTikClient {
             return when (settings.protocol) {
                 RouterProtocol.REST_V7 -> RouterOsRestClient(
@@ -338,6 +404,55 @@ class MikroTikRepository(
                     comment = comment
                 )
             }
+        }
+    }
+
+    suspend fun isRouterUsageCollectorEnabled(settings: RouterSettings, preferVpn: Boolean = false): Boolean {
+        return runWithActiveClient(settings, preferVpn) { resolved ->
+            resolved.client.hasSystemScheduler(USAGE_COLLECTOR_SCHEDULER)
+        }
+    }
+
+    suspend fun installRouterUsageCollector(
+        settings: RouterSettings,
+        currentDevices: List<NetworkDevice> = emptyList(),
+        preferVpn: Boolean = false
+    ) {
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            val client = resolved.client
+            val existing = client.getSystemScriptSource(USAGE_DB_SCRIPT).orEmpty()
+            val today = java.time.LocalDate.now().format(UsageHistoryStore.DATE_FMT)
+            val seedLines = buildString {
+                if (existing.isNotBlank()) {
+                    append(existing.trimEnd()).append('\n')
+                } else {
+                    append("# Mikrotek Manager 24/7 Daily Usage DB (YYYY-MM-DD|IP|DOWN|UP)\n")
+                    for (d in currentDevices) {
+                        if (d.ip.isNotBlank() && (d.downloadBytes > 0L || d.uploadBytes > 0L)) {
+                            append(today).append('|').append(d.ip).append('|')
+                                .append(d.downloadBytes).append('|').append(d.uploadBytes).append('\n')
+                        }
+                    }
+                }
+            }
+            client.upsertSystemScript(
+                name = USAGE_DB_SCRIPT,
+                source = seedLines,
+                comment = "Mikrotek Manager 24/7 Usage DB"
+            )
+            client.ensureSystemScheduler(
+                name = USAGE_COLLECTOR_SCHEDULER,
+                interval = "1h",
+                onEvent = buildRouterUsageCollectorScript(),
+                comment = "Mikrotek Manager 24/7 Usage Collector"
+            )
+        }
+    }
+
+    suspend fun fetchRouterUsageDb(settings: RouterSettings, preferVpn: Boolean = false): List<RouterUsageRecord> {
+        return runWithActiveClient(settings, preferVpn) { resolved ->
+            val raw = resolved.client.getSystemScriptSource(USAGE_DB_SCRIPT)
+            UsageHistoryStore.parseRouterUsageDb(raw)
         }
     }
 

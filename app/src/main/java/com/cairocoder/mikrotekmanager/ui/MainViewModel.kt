@@ -10,7 +10,15 @@ import android.net.VpnService
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cairocoder.mikrotekmanager.BuildConfig
+import android.content.Context
+import com.cairocoder.mikrotekmanager.data.AnalyticsAggregator
+import com.cairocoder.mikrotekmanager.data.AnalyticsDatePreset
+import com.cairocoder.mikrotekmanager.data.AnalyticsReport
+import com.cairocoder.mikrotekmanager.data.AnalyticsSortOption
 import com.cairocoder.mikrotekmanager.data.MikroTikRepository
+import com.cairocoder.mikrotekmanager.data.UsageHistoryStore
+import java.io.File
+import java.time.LocalDate
 import com.cairocoder.mikrotekmanager.data.SettingsStore
 import com.cairocoder.mikrotekmanager.diagnostics.ConnectionErrorMapper
 import com.cairocoder.mikrotekmanager.diagnostics.ConnectionStep
@@ -79,6 +87,14 @@ data class MainUiState(
     val isTestingConnection: Boolean = false,
     val testConnectionError: String? = null,
     val sortOption: DeviceSortOption = DeviceSortOption.TOTAL_USAGE,
+    val analyticsFromDate: LocalDate = LocalDate.now().minusDays(6),
+    val analyticsToDate: LocalDate = LocalDate.now(),
+    val analyticsPreset: AnalyticsDatePreset? = AnalyticsDatePreset.LAST_7_DAYS,
+    val analyticsSort: AnalyticsSortOption = AnalyticsSortOption.TOP_USAGE,
+    val analyticsSearchQuery: String = "",
+    val analyticsReport: AnalyticsReport = AnalyticsReport.empty(LocalDate.now().minusDays(6), LocalDate.now()),
+    val routerCollectorEnabled: Boolean? = null,
+    val isSyncingAnalytics: Boolean = false,
     val searchQuery: String = "",
     val selectedDeviceIp: String? = null
 ) {
@@ -133,6 +149,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val settingsStore = SettingsStore(application)
     private val repository = MikroTikRepository()
+    private val usageHistoryStore = UsageHistoryStore(application)
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -152,6 +169,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     init {
+        recomputeAnalyticsReport()
         observeVpnEngine()
         registerNetworkCallback(application)
         NewDeviceMonitorWorker.schedule(application, _uiState.value.newDeviceNotificationsEnabled)
@@ -352,6 +370,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         d.copy(requestedAtMillis = syncedFirstSeen[d.macAddress.uppercase()] ?: d.requestedAtMillis)
                     } else d
                 }
+                usageHistoryStore.recordSnapshot(devicesWithSyncedTs)
+                if (settings.demoMode) {
+                    usageHistoryStore.seedDemoHistoryIfEmpty(devicesWithSyncedTs)
+                }
                 if (pending.isNotEmpty() && !settings.demoMode) {
                     NewDeviceNotifier.notifyNewPendingDevices(getApplication(), pending)
                 }
@@ -367,6 +389,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         apiFriendlyError = null
                     )
                 }
+                recomputeAnalyticsReport()
             } catch (t: Throwable) {
                 val mapped = ConnectionErrorMapper.mapApiError(t)
                 _uiState.update {
@@ -787,6 +810,142 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSearchQuery(query: String) { _uiState.update { it.copy(searchQuery = query) } }
     fun selectDevice(ip: String?) { _uiState.update { it.copy(selectedDeviceIp = ip) } }
     fun consumeSnackbar() { _uiState.update { it.copy(snackbarMessage = null) } }
+
+    fun recomputeAnalyticsReport() {
+        val st = _uiState.value
+        val records = usageHistoryStore.loadRange(st.analyticsFromDate, st.analyticsToDate)
+        val liveByKey = st.devices.associateBy { UsageHistoryStore.deviceKey(it.macAddress, it.ip) }
+        val report = AnalyticsAggregator.buildReport(
+            records = records,
+            fromDate = st.analyticsFromDate,
+            toDate = st.analyticsToDate,
+            sortOption = st.analyticsSort,
+            searchQuery = st.analyticsSearchQuery,
+            liveDevicesByKey = liveByKey
+        )
+        _uiState.update { it.copy(analyticsReport = report) }
+    }
+
+    fun setAnalyticsDateRange(from: LocalDate, to: LocalDate, preset: AnalyticsDatePreset? = null) {
+        val start = if (from <= to) from else to
+        val end = if (from <= to) to else from
+        _uiState.update {
+            it.copy(
+                analyticsFromDate = start,
+                analyticsToDate = end,
+                analyticsPreset = preset
+            )
+        }
+        recomputeAnalyticsReport()
+    }
+
+    fun selectAnalyticsPreset(preset: AnalyticsDatePreset) {
+        val (from, to) = preset.dateRange()
+        setAnalyticsDateRange(from, to, preset)
+    }
+
+    fun setAnalyticsSort(sort: AnalyticsSortOption) {
+        _uiState.update { it.copy(analyticsSort = sort) }
+        recomputeAnalyticsReport()
+    }
+
+    fun setAnalyticsSearchQuery(query: String) {
+        _uiState.update { it.copy(analyticsSearchQuery = query) }
+        recomputeAnalyticsReport()
+    }
+
+    fun syncRouterAnalytics(silent: Boolean = true) {
+        viewModelScope.launch {
+            val st = _uiState.value
+            if (!st.settings.demoMode && st.settings.password.isBlank()) {
+                recomputeAnalyticsReport()
+                return@launch
+            }
+            if (!silent) {
+                _uiState.update { it.copy(isSyncingAnalytics = true) }
+            }
+            runCatching {
+                val preferVpn = builtInVpnConnected()
+                val enabled = repository.isRouterUsageCollectorEnabled(st.settings, preferVpn)
+                var merged = 0
+                if (enabled) {
+                    val routerRecords = repository.fetchRouterUsageDb(st.settings, preferVpn)
+                    val devicesByIp = _uiState.value.devices.associateBy { it.ip }
+                    merged = usageHistoryStore.mergeRouterRecords(routerRecords, devicesByIp)
+                }
+                _uiState.update {
+                    it.copy(
+                        routerCollectorEnabled = enabled,
+                        isSyncingAnalytics = false,
+                        snackbarMessage = if (!silent) {
+                            if (it.language == AppLanguage.EN) "Analytics synced ($merged records)" else "تمت مزامنة الإحصائيات ($merged سجل)"
+                        } else it.snackbarMessage
+                    )
+                }
+                recomputeAnalyticsReport()
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        isSyncingAnalytics = false,
+                        snackbarMessage = if (!silent) {
+                            if (it.language == AppLanguage.EN) "Showing offline cached history" else "يتم عرض السجل المحفوظ محلياً"
+                        } else it.snackbarMessage
+                    )
+                }
+                recomputeAnalyticsReport()
+            }
+        }
+    }
+
+    fun enableRouterUsageCollector() {
+        viewModelScope.launch {
+            val st = _uiState.value
+            _uiState.update { it.copy(isSyncingAnalytics = true) }
+            runCatching {
+                val preferVpn = builtInVpnConnected()
+                repository.installRouterUsageCollector(
+                    settings = st.settings,
+                    currentDevices = st.devices,
+                    preferVpn = preferVpn
+                )
+                val routerRecords = repository.fetchRouterUsageDb(st.settings, preferVpn)
+                val devicesByIp = _uiState.value.devices.associateBy { it.ip }
+                usageHistoryStore.mergeRouterRecords(routerRecords, devicesByIp)
+                _uiState.update {
+                    it.copy(
+                        routerCollectorEnabled = true,
+                        isSyncingAnalytics = false,
+                        snackbarMessage = if (it.language == AppLanguage.EN) {
+                            "24/7 Router-Side Logging enabled"
+                        } else {
+                            "تم تفعيل التسجيل التلقائي 24/7 على الراوتر"
+                        }
+                    )
+                }
+                recomputeAnalyticsReport()
+            }.onFailure { err ->
+                val mapped = ConnectionErrorMapper.mapApiError(err)
+                _uiState.update {
+                    it.copy(
+                        isSyncingAnalytics = false,
+                        snackbarMessage = "[${mapped.code}] ${mapped.title(it.language)}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun exportAnalyticsCsvFile(context: Context): File? {
+        return runCatching {
+            val report = _uiState.value.analyticsReport
+            val csv = AnalyticsAggregator.exportCsv(report)
+            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val fileName = "mikrotek-usage-${report.fromDate}-to-${report.toDate}.csv"
+            val outFile = File(dir, fileName)
+            outFile.writeText(csv, Charsets.UTF_8)
+            outFile
+        }.getOrNull()
+    }
 
     private fun runAction(successMessage: String, block: suspend () -> Unit) {
         viewModelScope.launch {

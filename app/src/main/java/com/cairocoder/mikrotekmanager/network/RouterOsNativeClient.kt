@@ -266,6 +266,72 @@ class RouterOsNativeClient(
         Unit
     }
 
+    override suspend fun getSystemScriptSource(name: String): String? = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            val rows = execute(input, output, listOf("/system/script/print"))
+            rows.firstOrNull { it["name"] == name }?.get("source")
+        }
+    }
+
+    override suspend fun upsertSystemScript(name: String, source: String, comment: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            val rows = execute(input, output, listOf("/system/script/print"))
+            val existingId = rows.firstOrNull { it["name"] == name }?.get(".id").orEmpty()
+            if (existingId.isNotBlank()) {
+                execute(
+                    input, output,
+                    listOf("/system/script/set", "=.id=$existingId", "=source=$source", "=comment=$comment")
+                )
+            } else {
+                execute(
+                    input, output,
+                    listOf("/system/script/add", "=name=$name", "=source=$source", "=comment=$comment")
+                )
+            }
+        }
+        Unit
+    }
+
+    override suspend fun hasSystemScheduler(name: String): Boolean = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            val rows = execute(input, output, listOf("/system/scheduler/print"))
+            rows.any { it["name"] == name && it["disabled"] != "true" && it["disabled"] != "yes" }
+        }
+    }
+
+    override suspend fun ensureSystemScheduler(name: String, interval: String, onEvent: String, comment: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            val rows = execute(input, output, listOf("/system/scheduler/print"))
+            val existingId = rows.firstOrNull { it["name"] == name }?.get(".id").orEmpty()
+            if (existingId.isNotBlank()) {
+                execute(
+                    input, output,
+                    listOf(
+                        "/system/scheduler/set",
+                        "=.id=$existingId",
+                        "=interval=$interval",
+                        "=on-event=$onEvent",
+                        "=disabled=no",
+                        "=comment=$comment"
+                    )
+                )
+            } else {
+                execute(
+                    input, output,
+                    listOf(
+                        "/system/scheduler/add",
+                        "=name=$name",
+                        "=interval=$interval",
+                        "=on-event=$onEvent",
+                        "=disabled=no",
+                        "=comment=$comment"
+                    )
+                )
+            }
+        }
+        Unit
+    }
+
     override suspend fun setFirewallRuleDisabled(ruleId: String, disabled: Boolean) = withContext(Dispatchers.IO) {
         val flag = if (disabled) "yes" else "no"
         withConnection { input, output ->

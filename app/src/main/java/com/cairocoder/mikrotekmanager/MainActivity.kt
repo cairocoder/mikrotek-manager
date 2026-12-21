@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.HourglassTop
@@ -64,11 +65,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.cairocoder.mikrotekmanager.notifications.NewDeviceMonitorWorker
 import com.cairocoder.mikrotekmanager.notifications.NewDeviceNotifier
+import com.cairocoder.mikrotekmanager.ui.AnalyticsScreen
 import com.cairocoder.mikrotekmanager.ui.BlockedScreen
 import com.cairocoder.mikrotekmanager.ui.ConnectionBadge
 import com.cairocoder.mikrotekmanager.ui.DeviceDetailSheet
@@ -239,25 +242,31 @@ private fun MikrotekApp(vm: MainViewModel) {
                                 Icon(Icons.Default.HourglassTop, contentDescription = null)
                             }
                         },
-                        label = { Text(strings.tabRequests) }
+                        label = { Text(strings.tabRequests, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
                         icon = { Icon(Icons.Default.Devices, contentDescription = null) },
-                        label = { Text(strings.tabDevices) }
+                        label = { Text(strings.tabDevices, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
-                        icon = { Icon(Icons.Default.Block, contentDescription = null) },
-                        label = { Text(strings.tabBlocked) }
+                        icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
+                        label = { Text(strings.tabAnalytics, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 3,
                         onClick = { selectedTab = 3 },
+                        icon = { Icon(Icons.Default.Block, contentDescription = null) },
+                        label = { Text(strings.tabBlocked, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 4,
+                        onClick = { selectedTab = 4 },
                         icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        label = { Text(strings.tabSettings) }
+                        label = { Text(strings.tabSettings, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                 }
             },
@@ -322,7 +331,7 @@ private fun MikrotekApp(vm: MainViewModel) {
                     assignedIp = state.vpnAssignedIp,
                     onToggleVpn = vm::toggleVpn,
                     onOpenLogs = { showVpnLogs = true },
-                    onOpenVpnSettings = { selectedTab = 3 }
+                    onOpenVpnSettings = { selectedTab = 4 }
                 )
 
                 state.errorMessage?.let { err ->
@@ -357,7 +366,17 @@ private fun MikrotekApp(vm: MainViewModel) {
                             onSearchChange = vm::setSearchQuery,
                             onSelectDevice = { vm.selectDevice(it.ip) }
                         )
-                        2 -> BlockedScreen(
+                        2 -> AnalyticsScreen(
+                            state = state,
+                            onSelectDateRange = { from, to -> vm.setAnalyticsDateRange(from, to) },
+                            onSelectPreset = vm::selectAnalyticsPreset,
+                            onSelectSort = vm::setAnalyticsSort,
+                            onSearchChange = vm::setAnalyticsSearchQuery,
+                            onSyncRouter = { vm.syncRouterAnalytics(silent = false) },
+                            onEnableRouterCollector = vm::enableRouterUsageCollector,
+                            onExportCsvFile = { vm.exportAnalyticsCsvFile(context) }
+                        )
+                        3 -> BlockedScreen(
                             state = state,
                             onUnblock = vm::approveDevice
                         )

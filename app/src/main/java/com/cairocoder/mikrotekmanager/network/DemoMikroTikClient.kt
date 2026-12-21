@@ -13,9 +13,9 @@ class DemoMikroTikClient : MikroTikClient {
     private var nextId = 100
 
     private val leases = mutableListOf(
-        DhcpLease("*1", "192.168.88.10", "A4:83:E7:21:4C:11", "Said-iPhone", "موبايل سعيد", "bound", false, "0s"),
-        DhcpLease("*2", "192.168.88.11", "BC:D0:74:8A:91:02", "Ahmed-MBP", "لابتوب الشغل", "bound", false, "0s"),
-        DhcpLease("*3", "192.168.88.12", "D8:BB:C1:44:2E:09", "Family-iPhone", "هاتف العائلة", "bound", false, "12s"),
+        DhcpLease("*1", "192.168.88.10", "A4:83:E7:21:4C:11", "Owner-iPhone", "موبايل المنزل", "bound", false, "0s"),
+        DhcpLease("*2", "192.168.88.11", "BC:D0:74:8A:91:02", "Work-MBP", "لابتوب الشغل", "bound", false, "0s"),
+        DhcpLease("*3", "192.168.88.12", "D8:BB:C1:44:2E:09", "Family-iPhone", "موبايل العائلة", "bound", false, "12s"),
         DhcpLease("*4", "192.168.88.13", "F0:99:B6:32:17:AA", "Kids-iPad", "آيباد الأطفال", "bound", false, "3s"),
         DhcpLease("*5", "192.168.88.14", "7C:2E:BD:55:90:FE", "Samsung-QLED-TV", "تلفزيون الريسبشن", "bound", false, "0s"),
         DhcpLease("*6", "192.168.88.15", "E4:5F:01:6B:33:C0", "PS5-LivingRoom", "بلايستيشن 5", "waiting", false, "2h14m"),
@@ -25,9 +25,9 @@ class DemoMikroTikClient : MikroTikClient {
     )
 
     private val addressLists = mutableListOf(
-        AddressListEntry("*A1", "approved_devices", "192.168.88.10", "A4:83:E7:21:4C:11 | موبايل سعيد"),
+        AddressListEntry("*A1", "approved_devices", "192.168.88.10", "A4:83:E7:21:4C:11 | موبايل المنزل"),
         AddressListEntry("*A2", "approved_devices", "192.168.88.11", "BC:D0:74:8A:91:02 | لابتوب الشغل"),
-        AddressListEntry("*A3", "approved_devices", "192.168.88.12", "D8:BB:C1:44:2E:09 | هاتف العائلة"),
+        AddressListEntry("*A3", "approved_devices", "192.168.88.12", "D8:BB:C1:44:2E:09 | موبايل العائلة"),
         AddressListEntry("*A4", "approved_devices", "192.168.88.13", "F0:99:B6:32:17:AA | آيباد الأطفال"),
         AddressListEntry("*A5", "approved_devices", "192.168.88.14", "7C:2E:BD:55:90:FE | تلفزيون الريسبشن"),
         AddressListEntry("*A6", "approved_devices", "192.168.88.15", "E4:5F:01:6B:33:C0 | بلايستيشن 5"),
@@ -35,9 +35,9 @@ class DemoMikroTikClient : MikroTikClient {
     )
 
     private val queues = mutableListOf(
-        SimpleQueueEntry("*Q1", "dev-192.168.88.10", "192.168.88.10", 412_000_000L, 2_850_000_000L, 420_000L, 3_600_000L, "0/0", "موبايل سعيد"),
+        SimpleQueueEntry("*Q1", "dev-192.168.88.10", "192.168.88.10", 412_000_000L, 2_850_000_000L, 420_000L, 3_600_000L, "0/0", "موبايل المنزل"),
         SimpleQueueEntry("*Q2", "dev-192.168.88.11", "192.168.88.11", 1_920_000_000L, 8_420_000_000L, 1_850_000L, 12_400_000L, "0/0", "لابتوب الشغل"),
-        SimpleQueueEntry("*Q3", "dev-192.168.88.12", "192.168.88.12", 290_000_000L, 1_740_000_000L, 120_000L, 1_250_000L, "0/0", "هاتف العائلة"),
+        SimpleQueueEntry("*Q3", "dev-192.168.88.12", "192.168.88.12", 290_000_000L, 1_740_000_000L, 120_000L, 1_250_000L, "0/0", "موبايل العائلة"),
         SimpleQueueEntry("*Q4", "dev-192.168.88.13", "192.168.88.13", 145_000_000L, 4_120_000_000L, 210_000L, 4_800_000L, "10M/10M", "آيباد الأطفال"),
         SimpleQueueEntry("*Q5", "dev-192.168.88.14", "192.168.88.14", 310_000_000L, 14_600_000_000L, 350_000L, 16_200_000L, "20M/20M", "تلفزيون الريسبشن"),
         SimpleQueueEntry("*Q6", "dev-192.168.88.15", "192.168.88.15", 890_000_000L, 22_300_000_000L, 0L, 0L, "0/0", "بلايستيشن 5")
@@ -52,7 +52,7 @@ class DemoMikroTikClient : MikroTikClient {
 
     override suspend fun getRouterInfo(): RouterInfo {
         return RouterInfo(
-            identity = "Said-Home-hEX",
+            identity = "Home-Router-hEX",
             boardName = "RB750Gr3 (Demo)",
             version = "7.16.2 (stable)",
             cpuLoad = Random.nextInt(4, 16),
@@ -144,6 +144,21 @@ class DemoMikroTikClient : MikroTikClient {
 
     override suspend fun removeFirewallFilterRule(ruleId: String) {
         firewallRules.removeAll { it.id == ruleId }
+    }
+
+    private val demoScripts = mutableMapOf<String, String>()
+    private val demoSchedulers = mutableSetOf<String>()
+
+    override suspend fun getSystemScriptSource(name: String): String? = demoScripts[name]
+
+    override suspend fun upsertSystemScript(name: String, source: String, comment: String) {
+        demoScripts[name] = source
+    }
+
+    override suspend fun hasSystemScheduler(name: String): Boolean = demoSchedulers.contains(name)
+
+    override suspend fun ensureSystemScheduler(name: String, interval: String, onEvent: String, comment: String) {
+        demoSchedulers.add(name)
     }
 
     override suspend fun setFirewallRuleDisabled(ruleId: String, disabled: Boolean) {

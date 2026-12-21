@@ -10,6 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.cairocoder.mikrotekmanager.data.MikroTikRepository
 import com.cairocoder.mikrotekmanager.data.SettingsStore
+import com.cairocoder.mikrotekmanager.data.UsageHistoryStore
 import com.cairocoder.mikrotekmanager.model.DeviceStatus
 import java.util.concurrent.TimeUnit
 
@@ -20,15 +21,17 @@ class NewDeviceMonitorWorker(
 
     override suspend fun doWork(): Result {
         val store = SettingsStore(applicationContext)
-        if (!store.loadNewDeviceNotificationsEnabled()) return Result.success()
         val settings = store.load()
         if (settings.demoMode || settings.password.isBlank()) return Result.success()
 
         return runCatching {
             val snapshot = MikroTikRepository().fetchSnapshot(settings)
-            val pending = snapshot.devices.filter { it.status == DeviceStatus.PENDING }
-            if (pending.isNotEmpty()) {
-                NewDeviceNotifier.notifyNewPendingDevices(applicationContext, pending)
+            UsageHistoryStore(applicationContext).recordSnapshot(snapshot.devices)
+            if (store.loadNewDeviceNotificationsEnabled()) {
+                val pending = snapshot.devices.filter { it.status == DeviceStatus.PENDING }
+                if (pending.isNotEmpty()) {
+                    NewDeviceNotifier.notifyNewPendingDevices(applicationContext, pending)
+                }
             }
             Result.success()
         }.getOrDefault(Result.success())

@@ -178,6 +178,80 @@ class RouterOsRestClient(
         Unit
     }
 
+    override suspend fun getSystemScriptSource(name: String): String? = withContext(Dispatchers.IO) {
+        val existingJson = runCatching { request("GET", "/system/script") }.getOrDefault("[]")
+        val arr = runCatching { org.json.JSONArray(existingJson) }.getOrDefault(org.json.JSONArray())
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            if (obj.optString("name") == name) {
+                return@withContext obj.optString("source", "")
+            }
+        }
+        null
+    }
+
+    override suspend fun upsertSystemScript(name: String, source: String, comment: String) = withContext(Dispatchers.IO) {
+        val existingJson = runCatching { request("GET", "/system/script") }.getOrDefault("[]")
+        val arr = runCatching { org.json.JSONArray(existingJson) }.getOrDefault(org.json.JSONArray())
+        var existingId = ""
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            if (obj.optString("name") == name) {
+                existingId = obj.optString(".id", "")
+                break
+            }
+        }
+        val payload = JSONObject()
+            .put("name", name)
+            .put("source", source)
+            .put("comment", comment)
+            .toString()
+        if (existingId.isNotBlank()) {
+            request("PATCH", "/system/script/$existingId", payload)
+        } else {
+            request("PUT", "/system/script", payload)
+        }
+        Unit
+    }
+
+    override suspend fun hasSystemScheduler(name: String): Boolean = withContext(Dispatchers.IO) {
+        val existingJson = runCatching { request("GET", "/system/scheduler") }.getOrDefault("[]")
+        val arr = runCatching { org.json.JSONArray(existingJson) }.getOrDefault(org.json.JSONArray())
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            if (obj.optString("name") == name && obj.optString("disabled", "false") != "true") {
+                return@withContext true
+            }
+        }
+        false
+    }
+
+    override suspend fun ensureSystemScheduler(name: String, interval: String, onEvent: String, comment: String) = withContext(Dispatchers.IO) {
+        val existingJson = runCatching { request("GET", "/system/scheduler") }.getOrDefault("[]")
+        val arr = runCatching { org.json.JSONArray(existingJson) }.getOrDefault(org.json.JSONArray())
+        var existingId = ""
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            if (obj.optString("name") == name) {
+                existingId = obj.optString(".id", "")
+                break
+            }
+        }
+        val payload = JSONObject()
+            .put("name", name)
+            .put("interval", interval)
+            .put("on-event", onEvent)
+            .put("disabled", "false")
+            .put("comment", comment)
+            .toString()
+        if (existingId.isNotBlank()) {
+            request("PATCH", "/system/scheduler/$existingId", payload)
+        } else {
+            request("PUT", "/system/scheduler", payload)
+        }
+        Unit
+    }
+
     override suspend fun setFirewallRuleDisabled(ruleId: String, disabled: Boolean) = withContext(Dispatchers.IO) {
         val body = JSONObject().put("disabled", if (disabled) "true" else "false").toString()
         request("PATCH", "/ip/firewall/filter/$ruleId", body)

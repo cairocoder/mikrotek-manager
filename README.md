@@ -1,12 +1,21 @@
-# Mikrotek Manager — v1.4.0
+# Mikrotek Manager — v1.5.0
 
 A modern, bilingual (**Arabic RTL / English LTR**) Android app for managing your home **MikroTik RouterOS 7** network — device approval/blocking, live speed & data quotas, parental controls, real-time new-device alerts, and a **built-in native OpenVPN 3 (`libovpn3.so`) client** for 1-tap remote management over 4G/5G.
 
-**Latest Release:** [v1.4.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
+**Latest Release:** [v1.5.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
 
 ---
 
-## What's New in v1.4.0
+## What's New in v1.5.0
+
+- **Dedicated In-App Analytics Tab (`إحصائيات` / `Analytics`):** Filter per-device and total data consumption across any custom **From Date → To Date** range using Material 3 date pickers, plus 1-tap quick presets (`Today`, `Yesterday`, `7 Days`, `30 Days`, `This Month`).
+- **Total Summary & Interactive Daily Bar Chart:** Hero card displaying Total Consumption, Download/Upload breakdown, Active Devices count, and Daily Average, paired with a tap-to-inspect daily bar chart.
+- **Per-Device Breakdown, Sorting & CSV Export:** Search and sort devices by Top Usage, Download, Upload, or Name, view each device's percentage share bar, tap any device for its day-by-day consumption sheet, and export the filtered range to **CSV**.
+- **Hybrid Usage Ledger + Optional 1-Tap 24/7 Router-Side Collector:** Reboot-safe and counter-reset-safe local daily ledger (up to 180 days, recorded in both foreground and background polling, works offline) + optional 1-tap RouterOS `mikrotek_usage_collector` / `mikrotek_usage_db` script with deduplicated `max(local, router)` merging so consumption is tracked 24/7 even when your phone is offline.
+
+---
+
+## Previous Highlights (v1.4.0)
 
 - **Timestamps Everywhere:** Clear bilingual timestamps with relative time on **Pending Requests** (`Requested: Dec 21 • 5:02 PM (3m ago)`), **Approved Devices** (`Approved: ...`), and **Blocked Devices** (`Blocked: ...`) — powered by local first-seen tracking, RouterOS native `creation-time` (v7 & v6), and embedded `@ts=` comment tags.
 - **Zero-Restart VPN & Network-Change Recovery:** Atomic `connectionGeneration` guard + clean OpenVPN 3 force-teardown + 18s connect watchdog + Android `ConnectivityManager.NetworkCallback` + OkHttp connection-pool eviction — switching from an offline/VPN-blocked network to a working network now reconnects cleanly without ever restarting the app!
