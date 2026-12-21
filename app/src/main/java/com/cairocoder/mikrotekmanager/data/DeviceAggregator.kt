@@ -112,7 +112,9 @@ object DeviceAggregator {
                 savedType = deviceTypesByMac[mac] ?: known?.deviceType?.takeIf { it != DeviceType.OTHER },
                 ip = ip,
                 onlineVendorName = onlineVendor,
-                neighbor = neighbor
+                neighbor = neighbor,
+                knownExactModel = known?.exactModel,
+                knownDiscoverySource = known?.discoverySource
             )
 
             val requestedAt = if (status == DeviceStatus.PENDING) {
@@ -166,7 +168,9 @@ object DeviceAggregator {
                 neighborHint = identity.neighborHint,
                 categoryId = resolvedCategoryId,
                 safeDnsEnabled = safeDnsEnabled,
-                customBlockedDomains = customBlockedDomains
+                customBlockedDomains = customBlockedDomains,
+                exactModel = identity.exactModel,
+                discoverySource = identity.discoverySource
             )
         }.sortedWith(
             compareBy<NetworkDevice> {

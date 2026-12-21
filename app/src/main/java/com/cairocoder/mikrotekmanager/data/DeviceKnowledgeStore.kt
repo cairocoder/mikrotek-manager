@@ -14,7 +14,9 @@ data class KnownDeviceRecord(
     val deviceType: DeviceType = DeviceType.OTHER,
     val osHint: String = "",
     val categoryId: String? = null,
-    val lastSeenEpoch: Long = 0L
+    val lastSeenEpoch: Long = 0L,
+    val exactModel: String = "",
+    val discoverySource: String = ""
 )
 
 data class KnownVendorRecord(
@@ -55,7 +57,9 @@ class DeviceKnowledgeStore(private val file: File) {
                         deviceType = type,
                         osHint = obj.optString("osHint", ""),
                         categoryId = cat,
-                        lastSeenEpoch = obj.optLong("lastSeenEpoch", 0L)
+                        lastSeenEpoch = obj.optLong("lastSeenEpoch", 0L),
+                        exactModel = obj.optString("exactModel", ""),
+                        discoverySource = obj.optString("discoverySource", "")
                     )
                 }
             }
@@ -95,6 +99,8 @@ class DeviceKnowledgeStore(private val file: File) {
                     .put("osHint", rec.osHint)
                     .put("categoryId", rec.categoryId ?: "")
                     .put("lastSeenEpoch", rec.lastSeenEpoch)
+                    .put("exactModel", rec.exactModel)
+                    .put("discoverySource", rec.discoverySource)
                 byMac.put(mac, obj)
             }
             val byOui = JSONObject()
@@ -180,6 +186,8 @@ class DeviceKnowledgeStore(private val file: File) {
         osHint: String? = null,
         categoryId: String? = null,
         updateCategory: Boolean = false,
+        exactModel: String? = null,
+        discoverySource: String? = null,
         nowEpoch: Long = System.currentTimeMillis()
     ) {
         ensureLoaded()
@@ -189,6 +197,8 @@ class DeviceKnowledgeStore(private val file: File) {
         val cleanName = name?.trim().orEmpty()
         val cleanVendor = vendor?.trim().orEmpty()
         val cleanOs = osHint?.trim().orEmpty()
+        val cleanModel = exactModel?.trim().orEmpty()
+        val cleanSource = discoverySource?.trim().orEmpty()
         val merged = KnownDeviceRecord(
             mac = key,
             name = cleanName.ifBlank { existing?.name.orEmpty() },
@@ -200,7 +210,9 @@ class DeviceKnowledgeStore(private val file: File) {
             },
             osHint = cleanOs.ifBlank { existing?.osHint.orEmpty() },
             categoryId = if (updateCategory) categoryId else existing?.categoryId,
-            lastSeenEpoch = nowEpoch
+            lastSeenEpoch = nowEpoch,
+            exactModel = cleanModel.ifBlank { existing?.exactModel.orEmpty() },
+            discoverySource = if (cleanModel.isNotBlank()) cleanSource.ifBlank { existing?.discoverySource.orEmpty() } else existing?.discoverySource.orEmpty()
         )
         devices[key] = merged
         if (merged.vendor.isNotBlank() && !isPrivateVendorLabel(merged.vendor)) {
@@ -241,8 +253,10 @@ class DeviceKnowledgeStore(private val file: File) {
             val newOs = usefulOs.ifBlank { existing?.osHint.orEmpty() }
             val newType = if (usefulType != DeviceType.OTHER) usefulType else (existing?.deviceType ?: DeviceType.OTHER)
             val newCat = d.categoryId ?: existing?.categoryId
+            val newModel = d.exactModel.trim().ifBlank { existing?.exactModel.orEmpty() }
+            val newSource = if (d.exactModel.isNotBlank()) d.discoverySource.trim().ifBlank { existing?.discoverySource.orEmpty() } else existing?.discoverySource.orEmpty()
 
-            if (newName.isNotBlank() || newVendor.isNotBlank() || newOs.isNotBlank() || newType != DeviceType.OTHER || newCat != null) {
+            if (newName.isNotBlank() || newVendor.isNotBlank() || newOs.isNotBlank() || newType != DeviceType.OTHER || newCat != null || newModel.isNotBlank()) {
                 val next = KnownDeviceRecord(
                     mac = key,
                     name = newName,
@@ -250,14 +264,18 @@ class DeviceKnowledgeStore(private val file: File) {
                     deviceType = newType,
                     osHint = newOs,
                     categoryId = newCat,
-                    lastSeenEpoch = nowEpoch
+                    lastSeenEpoch = nowEpoch,
+                    exactModel = newModel,
+                    discoverySource = newSource
                 )
                 if (existing == null ||
                     existing.name != next.name ||
                     existing.vendor != next.vendor ||
                     existing.deviceType != next.deviceType ||
                     existing.osHint != next.osHint ||
-                    existing.categoryId != next.categoryId
+                    existing.categoryId != next.categoryId ||
+                    existing.exactModel != next.exactModel ||
+                    existing.discoverySource != next.discoverySource
                 ) {
                     devices[key] = next
                     changed = true

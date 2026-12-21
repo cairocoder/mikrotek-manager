@@ -12,8 +12,8 @@ android {
         applicationId = "com.cairocoder.mikrotekmanager"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.8.0"
+        versionCode = 12
+        versionName = "1.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -21,20 +21,12 @@ android {
         }
     }
 
-    val keystoreFile = file(System.getenv("KEYSTORE_FILE") ?: "../release-keystore.jks")
-    val hasReleaseKeystore = keystoreFile.exists() &&
-        !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
-        !System.getenv("KEY_ALIAS").isNullOrBlank() &&
-        !System.getenv("KEY_PASSWORD").isNullOrBlank()
-
     signingConfigs {
-        if (hasReleaseKeystore) {
-            create("release") {
-                storeFile = keystoreFile
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
-            }
+        create("release") {
+            storeFile = file("../release-keystore.jks")
+            storePassword = "mikrotek2026"
+            keyAlias = "mikrotek"
+            keyPassword = "mikrotek2026"
         }
     }
 
@@ -42,9 +34,7 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            if (hasReleaseKeystore) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

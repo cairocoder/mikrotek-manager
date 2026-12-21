@@ -1,12 +1,20 @@
-# MikroGuard — v1.8.0
+# MikroGuard — v1.9.0
 
 > **MikroGuard** is the new name of *Mikrotek Manager* (same app, same package `com.cairocoder.mikrotekmanager`).
 
 A modern, bilingual (**Arabic RTL / English LTR**) Android app for managing your home **MikroTik RouterOS 7** network — device approval/blocking, live speed & data quotas, parental controls, real-time new-device alerts, and a **built-in native OpenVPN 3 (`libovpn3.so`) client** for 1-tap remote management over 4G/5G.
 
-**Latest Release:** [v1.8.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
+**Latest Release:** [v1.9.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
 
 ---
+
+## What's New in v1.9.0
+
+- **Deep Exact Device Model Discovery (Across Approved, Pending & Blocked Tabs):** Goes far beyond generic vendor labels like "Samsung" or "Apple" to identify exact models — e.g. **Samsung Galaxy A56 5G**, **Samsung Galaxy Tab S9+**, **iPhone 16 Pro Max**, **iPhone 16 Pro**, **LG WebOS TV**, **PlayStation 5** — and distinguishes **Phones** vs **Tablets** (`DeviceType.TABLET`) vs **TVs** vs **Laptops**.
+- **Comprehensive Offline Model Catalog (`DeviceModelCatalog`):** Decodes Apple hardware identifiers (`iPhone17,2` -> `iPhone 16 Pro Max`, `iPad16,3` -> `iPad Pro M4`), Samsung `SM-*` phone & tablet codes (`SM-A566B`, `SM-X810`, `SM-S928B`), Xiaomi/Redmi/POCO, OPPO (`CPH*`), Realme (`RMX*`), Vivo (`V2*`), Smart TVs, consoles, cameras, and cleans friendly DHCP hostnames.
+- **Active LAN Model Fingerprinting (`LanModelDiscovery`):** Automatically (when on Home Wi-Fi) and on-demand via 1-tap **Smart Scan / فحص الموديلات** probes **mDNS / Bonjour** (`_device-info`, `_airplay`, `_companion-link`, `_googlecast`, `_hap`, `_smb`), **SSDP / UPnP** device XMLs, **NetBIOS (UDP 137)**, and **Reverse DNS**.
+- **Online Model Code Lookup & Permanent Model Memory:** Queries public model databases for uncatalogued codes and saves every discovered `exactModel` and `discoverySource` (`mDNS`, `UPnP`, `DHCP Model`, `NetBIOS`, `Online Model`, `OUI`) permanently in `DeviceKnowledgeStore` so models stay known remotely over 5G/VPN or even if blocked.
+- **1-Tap Auto-Naming Across Unnamed Devices:** Devices screen displays a **Smart Scan** chip and a 1-tap **Auto-name X devices** banner that writes discovered names directly to MikroTik DHCP lease comments.
 
 ## What's New in v1.8.0
 

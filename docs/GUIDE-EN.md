@@ -1,6 +1,11 @@
-# MikroGuard User Guide — v1.8.0
+# MikroGuard User Guide — v1.9.0
 
 **MikroGuard** is the new name of *Mikrotek Manager* (same app and package; it updates over your current install without losing settings).
+
+## What's New in v1.9.0
+- **Deep Device Model Identification (Approved, Pending & Blocked):** Identifies exact models such as **Samsung Galaxy A56 5G**, **Samsung Galaxy Tab S9+**, **iPhone 16 Pro Max**, **LG WebOS TV**, and **PlayStation 5** using an offline catalog (`DeviceModelCatalog`), active LAN **mDNS / SSDP / NetBIOS / rDNS** discovery (`LanModelDiscovery`), and online model-code lookup (`ModelOnlineLookup`).
+- **Tablet Detection & Permanent Model Memory:** Adds a dedicated **Tablet** device type (`DeviceType.TABLET`) and permanently stores discovered models & discovery sources (`mDNS`, `UPnP`, `DHCP Model`, `NetBIOS`, `Online Model`, `OUI`) in `DeviceKnowledgeStore` so devices stay identified over 5G/VPN and across all tabs.
+- **1-Tap Smart Scan & Auto-Naming:** Use the **Smart Scan** button on the Devices tab to probe LAN & online sources, and tap **Auto-name X devices** (or **Apply Suggested Name** in Device Details) to save discovered names to MikroTik DHCP comments.
 
 ## What's New in v1.8.0
 - **Animated Splash Screen:** Dark indigo cold-start theme with pulsing radar rings behind the MikroGuard icon while data loads in the background.

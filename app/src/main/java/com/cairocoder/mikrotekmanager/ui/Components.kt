@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.TabletMac
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -122,6 +123,7 @@ fun LtrText(
 
 fun deviceTypeIcon(type: DeviceType): ImageVector = when (type) {
     DeviceType.PHONE -> Icons.Default.Smartphone
+    DeviceType.TABLET -> Icons.Default.TabletMac
     DeviceType.LAPTOP -> Icons.Default.Laptop
     DeviceType.TV -> Icons.Default.Tv
     DeviceType.GAMING -> Icons.Default.SportsEsports
@@ -717,8 +719,51 @@ fun DeviceDetailSheet(
                     Text(strings.save)
                 }
             }
-            val suggestedName = device.recommendedName(strings.isArabic)
-            if (!suggestedName.isNullOrBlank() && suggestedName != device.nickname) {
+            if (device.exactModel.isNotBlank() || device.discoverySource.isNotBlank()) {
+                Surface(
+                    color = WarmGold.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.4f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (strings.isArabic) "الموديل المكتشف" else "Discovered Model",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WarmGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = device.exactModel.ifBlank { device.recommendedName(strings.isArabic).orEmpty() },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (device.discoverySource.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = device.discoverySource,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            val suggestedName = device.exactModel.ifBlank { device.recommendedName(strings.isArabic).orEmpty() }
+            if (suggestedName.isNotBlank() && suggestedName != device.nickname) {
                 AssistChip(
                     onClick = {
                         nameInput = suggestedName
@@ -729,7 +774,7 @@ fun DeviceDetailSheet(
                     },
                     label = {
                         Text(
-                            text = if (strings.isArabic) "اعتماد الاسم المقترح: $suggestedName" else "Use Suggested: $suggestedName",
+                            text = if (strings.isArabic) "تطبيق الاسم المقترح: $suggestedName" else "Apply Suggested Name: $suggestedName",
                             style = MaterialTheme.typography.labelSmall
                         )
                     }

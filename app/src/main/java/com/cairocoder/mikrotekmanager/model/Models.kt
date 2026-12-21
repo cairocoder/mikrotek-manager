@@ -61,6 +61,7 @@ enum class DeviceSortOption(val labelAr: String, val labelEn: String) {
 
 enum class DeviceType(val labelAr: String, val labelEn: String) {
     PHONE("موبايل", "Phone"),
+    TABLET("تابلت", "Tablet"),
     LAPTOP("لابتوب", "Laptop"),
     TV("تلفزيون", "TV"),
     GAMING("ألعاب", "Gaming"),
@@ -73,10 +74,14 @@ enum class DeviceType(val labelAr: String, val labelEn: String) {
         fun guessFromName(hostName: String, nickname: String = ""): DeviceType {
             val s = (hostName + " " + nickname).lowercase()
             return when {
+                s.contains("ipad") || s.contains("galaxy tab") || s.contains("tab s") ||
+                    s.contains("tab a") || s.contains("matepad") || s.contains("mediapad") ||
+                    s.contains("xiaomi pad") || s.contains("redmi pad") || s.contains("tablet") ||
+                    s.contains("تابلت") -> TABLET
                 s.contains("iphone") || s.contains("galaxy") || s.contains("honor") ||
                     s.contains("redmi") || s.contains("pixel") || s.contains("xiaomi") ||
                     s.contains("huawei") || s.contains("oppo") || s.contains("vivo") ||
-                    s.contains("phone") || s.contains("موبايل") || s.contains("ipad") -> PHONE
+                    s.contains("phone") || s.contains("موبايل") -> PHONE
                 s.contains("macbook") || s.contains("laptop") || s.contains("desktop") ||
                     s.contains("thinkpad") || s.contains("surface") || s.contains("mbp") ||
                     s.contains("لابتوب") || s.contains("pc") -> LAPTOP
@@ -252,12 +257,14 @@ data class NetworkDevice(
     val neighborHint: String = "",
     val categoryId: String? = null,
     val safeDnsEnabled: Boolean = false,
-    val customBlockedDomains: Set<String> = emptySet()
+    val customBlockedDomains: Set<String> = emptySet(),
+    val exactModel: String = "",
+    val discoverySource: String = ""
 ) {
     fun recommendedName(isArabic: Boolean): String? =
         if (isArabic) recommendedNameAr ?: recommendedNameEn else recommendedNameEn ?: recommendedNameAr
     val displayName: String
-        get() = nickname.ifBlank { resolvedName.ifBlank { hostName.ifBlank { "جهاز غير مسمى ($ip)" } } }
+        get() = nickname.ifBlank { exactModel.ifBlank { resolvedName.ifBlank { hostName.ifBlank { "جهاز غير مسمى ($ip)" } } } }
 
     val totalBytes: Long
         get() = downloadBytes + uploadBytes

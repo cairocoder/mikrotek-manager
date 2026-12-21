@@ -1,5 +1,6 @@
 package com.cairocoder.mikrotekmanager.util
 
+import com.cairocoder.mikrotekmanager.data.DeviceModelCatalog
 import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import java.util.Locale
@@ -18,7 +19,9 @@ data class DeviceIdentity(
     val recommendedNameAr: String? = null,
     val recommendedNameEn: String? = null,
     val recommendationReason: String? = null,
-    val neighborHint: String = ""
+    val neighborHint: String = "",
+    val exactModel: String = "",
+    val discoverySource: String = ""
 )
 
 object DeviceIdentifier {
@@ -490,8 +493,13 @@ object DeviceIdentifier {
         resolvedType: DeviceType,
         randomized: Boolean,
         hasRealHost: Boolean,
-        neighborHint: String
+        neighborHint: String,
+        exactModel: String = "",
+        discoverySource: String = ""
     ): Triple<String?, String?, String?> {
+        if (exactModel.isNotBlank()) {
+            return Triple(exactModel, exactModel, discoverySource.ifBlank { "Model" })
+        }
         if (neighborHint.isNotBlank()) {
             return Triple(neighborHint, neighborHint, "Neighbor")
         }
@@ -499,6 +507,7 @@ object DeviceIdentifier {
             val v = vendor.vendorName
             val (ar, en) = when (resolvedType) {
                 DeviceType.PHONE -> "موبايل $v" to "$v Phone"
+                DeviceType.TABLET -> "تابلت $v" to "$v Tablet"
                 DeviceType.LAPTOP -> "لابتوب $v" to "$v Laptop"
                 DeviceType.TV -> "تلفزيون $v" to "$v TV"
                 DeviceType.GAMING -> "جهاز ألعاب $v" to "$v Gaming"
@@ -560,13 +569,14 @@ object DeviceIdentifier {
         savedType: DeviceType? = null,
         ip: String = "",
         onlineVendorName: String? = null,
-        neighbor: NeighborEntry? = null
+        neighbor: NeighborEntry? = null,
+        knownExactModel: String? = null,
+        knownDiscoverySource: String? = null
     ): DeviceIdentity {
         val normMac = normalizeMac(mac)
         val randomized = isRandomizedMac(normMac)
         val offlineVendor = if (randomized) null else lookupVendor(normMac)
         val onlineVendor = if (randomized || offlineVendor != null) null else classifyVendor(onlineVendorName)
-        val vendor = offlineVendor ?: onlineVendor
         val (osHint, classType) = parseClassIdHint(classId)
         val neighborHint = buildNeighborHint(neighbor)
 
@@ -574,8 +584,28 @@ object DeviceIdentifier {
         val cleanHost = hostName?.trim().orEmpty()
         val hasRealHost = !isGenericHostName(cleanHost)
 
+        // Decode exact model from DHCP hostname / neighbor / known persistent store
+        val hostModelMatch = DeviceModelCatalog.decodeAny(cleanHost)
+            ?: DeviceModelCatalog.decodeAny(neighborHint)
+        val cleanKnownModel = knownExactModel?.trim().orEmpty()
+        val resolvedExactModel = when {
+            cleanKnownModel.isNotBlank() -> cleanKnownModel
+            hostModelMatch != null && hostModelMatch.isExactModel -> hostModelMatch.marketingName
+            else -> ""
+        }
+        val resolvedDiscoverySource = when {
+            cleanKnownModel.isNotBlank() -> knownDiscoverySource?.trim().orEmpty().ifBlank { "Saved" }
+            hostModelMatch != null && hostModelMatch.isExactModel -> "DHCP Model"
+            offlineVendor != null || onlineVendor != null -> "OUI"
+            else -> ""
+        }
+
+        val modelVendor = hostModelMatch?.vendor?.takeIf { it.isNotBlank() }?.let { classifyVendor(it) }
+        val vendor = offlineVendor ?: onlineVendor ?: modelVendor
+
         val resolvedName = when {
             cleanNick.isNotBlank() -> cleanNick
+            resolvedExactModel.isNotBlank() -> resolvedExactModel
             hasRealHost -> cleanHost
             neighborHint.isNotBlank() -> neighborHint
             vendor != null && osHint.isNotBlank() -> "${vendor.vendorName} ($osHint)"
@@ -587,7 +617,7 @@ object DeviceIdentifier {
             else -> "Unknown Device"
         }
 
-        val hostGuessed = DeviceType.guessFromName("$cleanNick $cleanHost $neighborHint")
+        val hostGuessed = DeviceType.guessFromName("$cleanNick $cleanHost $resolvedExactModel $neighborHint")
         val neighborType = if (neighborHint.isNotBlank() &&
             (neighbor?.platform.orEmpty().contains("mikrotik", ignoreCase = true) ||
                 neighbor?.platform.orEmpty().contains("ubiquiti", ignoreCase = true) ||
@@ -595,6 +625,7 @@ object DeviceIdentifier {
         ) DeviceType.IOT else null
 
         val resolvedType = savedType
+            ?: hostModelMatch?.deviceType?.takeIf { it != DeviceType.OTHER }
             ?: (if (hostGuessed != DeviceType.OTHER) hostGuessed else null)
             ?: classType
             ?: neighborType
@@ -607,7 +638,9 @@ object DeviceIdentifier {
             resolvedType = resolvedType,
             randomized = randomized,
             hasRealHost = hasRealHost,
-            neighborHint = neighborHint
+            neighborHint = neighborHint,
+            exactModel = resolvedExactModel,
+            discoverySource = resolvedDiscoverySource
         )
 
         return DeviceIdentity(
@@ -619,7 +652,9 @@ object DeviceIdentifier {
             recommendedNameAr = recAr,
             recommendedNameEn = recEn,
             recommendationReason = recReason,
-            neighborHint = neighborHint
+            neighborHint = neighborHint,
+            exactModel = resolvedExactModel,
+            discoverySource = resolvedDiscoverySource
         )
     }
 

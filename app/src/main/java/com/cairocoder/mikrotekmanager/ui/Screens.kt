@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Search
@@ -56,6 +57,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -474,15 +476,18 @@ private fun PendingDeviceCard(
                 }
             }
 
-            val suggested = if (device.nickname.isBlank()) device.recommendedName(strings.isArabic) else null
-            if (!suggested.isNullOrBlank()) {
+            val modelOrSuggested = if (device.exactModel.isNotBlank()) device.exactModel
+                else if (device.nickname.isBlank()) device.recommendedName(strings.isArabic)
+                else null
+            if (!modelOrSuggested.isNullOrBlank()) {
+                val srcSuffix = if (device.discoverySource.isNotBlank()) " • ${device.discoverySource}" else ""
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Text(
-                        text = if (strings.isArabic) "💡 اسم مقترح: $suggested" else "💡 Suggested: $suggested",
+                        text = if (strings.isArabic) "💡 الموديل / الاسم المقترح: $modelOrSuggested$srcSuffix" else "💡 Model / Suggested: $modelOrSuggested$srcSuffix",
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
@@ -538,7 +543,9 @@ fun DevicesScreen(
     onSelectCategoryFilter: (String?) -> Unit = {},
     onOpenCategoryManager: () -> Unit = {},
     onQuickPauseDevice: (NetworkDevice) -> Unit = {},
-    onQuickResumeDevice: (NetworkDevice) -> Unit = {}
+    onQuickResumeDevice: (NetworkDevice) -> Unit = {},
+    onScanModels: () -> Unit = {},
+    onAutoNameDevices: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val categoriesById = remember(state.categories) { state.categories.associateBy { it.id } }
@@ -587,6 +594,27 @@ fun DevicesScreen(
                     )
                 }
                 OutlinedButton(
+                    onClick = onScanModels,
+                    enabled = !state.isScanningModels,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    if (state.isScanningModels) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = WarmGold, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (state.isScanningModels) {
+                            if (strings.isArabic) "جاري الفحص…" else "Scanning…"
+                        } else {
+                            if (strings.isArabic) "فحص الموديلات" else "Smart Scan"
+                        },
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                OutlinedButton(
                     onClick = onOpenCategoryManager,
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
@@ -594,6 +622,52 @@ fun DevicesScreen(
                     MikroGuardDuotoneIcon(MikroGuardIcon.FamilyGroups, active = false, size = 16.dp)
                     Spacer(Modifier.width(5.dp))
                     Text(if (strings.isArabic) "المجموعات" else "Groups", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        if (state.autoNameableDevices.isNotEmpty()) {
+            item {
+                val count = state.autoNameableDevices.size
+                Surface(
+                    color = WarmGoldSoft.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = WarmGold, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = if (strings.isArabic) "تم التعرّف على أسماء $count أجهزة غير مسماة" else "Identified names for $count unnamed devices",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onAutoNameDevices,
+                            enabled = !state.isActionRunning,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (strings.isArabic) "تسمية $count أجهزة تلقائياً" else "Auto-name $count devices",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -692,6 +766,9 @@ private fun ApprovedDeviceCard(
                             ) {}
                         }
                         val friendlyMeta = buildList {
+                            if (device.exactModel.isNotBlank() && device.nickname.isNotBlank() && !device.nickname.equals(device.exactModel, ignoreCase = true)) {
+                                add(device.exactModel)
+                            }
                             val badge = deviceSubtitleBadge(device, strings.isArabic)
                             if (badge.isNotBlank()) add(badge)
                             add(Formatters.formatBytes(device.totalBytes))
@@ -864,16 +941,41 @@ fun BlockedScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(deviceLocalizedTitle(device, strings.isArabic), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            LtrText(device.ip, style = MaterialTheme.typography.bodySmall, color = RoseRed, monospace = true)
-                            if (device.macAddress.isNotBlank()) {
-                                LtrText(device.macAddress, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                color = CoralBlocked.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Box(modifier = Modifier.padding(8.dp)) {
+                                    Icon(
+                                        deviceTypeIcon(device.deviceType),
+                                        contentDescription = null,
+                                        tint = CoralBlocked,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
-                            val badge = deviceSubtitleBadge(device, strings.isArabic)
-                            if (badge.isNotBlank()) {
-                                Text(badge, style = MaterialTheme.typography.labelSmall, color = SkyBlue)
-                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(deviceLocalizedTitle(device, strings.isArabic), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                val modelHint = device.exactModel.ifBlank {
+                                    if (device.nickname.isBlank()) device.recommendedName(strings.isArabic).orEmpty() else ""
+                                }
+                                if (modelHint.isNotBlank() && !modelHint.equals(deviceLocalizedTitle(device, strings.isArabic), ignoreCase = true)) {
+                                    val src = if (device.discoverySource.isNotBlank()) " • ${device.discoverySource}" else ""
+                                    Text("$modelHint$src", style = MaterialTheme.typography.labelSmall, color = WarmGold, fontWeight = FontWeight.SemiBold)
+                                }
+                                LtrText(device.ip, style = MaterialTheme.typography.bodySmall, color = RoseRed, monospace = true)
+                                if (device.macAddress.isNotBlank()) {
+                                    LtrText(device.macAddress, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
+                                }
+                                val badge = deviceSubtitleBadge(device, strings.isArabic)
+                                if (badge.isNotBlank()) {
+                                    Text(badge, style = MaterialTheme.typography.labelSmall, color = SkyBlue)
+                                }
                             device.blockedAtMillis?.let { ts ->
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Icon(Icons.Default.Schedule, contentDescription = null, tint = RoseRed, modifier = Modifier.size(13.dp))
@@ -883,6 +985,7 @@ fun BlockedScreen(
                                         color = RoseRed
                                     )
                                 }
+                            }
                             }
                         }
                         Button(
@@ -1308,6 +1411,9 @@ private fun deviceSubtitleBadge(device: NetworkDevice, isArabic: Boolean): Strin
     val parts = mutableListOf<String>()
     if (device.vendorName.isNotBlank()) parts.add(device.vendorName)
     if (device.osHint.isNotBlank()) parts.add(device.osHint)
+    if (device.exactModel.isNotBlank() && device.discoverySource.isNotBlank()) {
+        parts.add(device.discoverySource)
+    }
     if (device.isRandomizedMac) {
         parts.add(if (isArabic) "MAC عشوائي (Private Wi-Fi)" else "Private Wi-Fi")
     }

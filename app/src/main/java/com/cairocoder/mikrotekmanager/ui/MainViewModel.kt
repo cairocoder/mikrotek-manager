@@ -18,6 +18,9 @@ import com.cairocoder.mikrotekmanager.data.AnalyticsAggregator
 import com.cairocoder.mikrotekmanager.data.DeviceCategory
 import com.cairocoder.mikrotekmanager.data.DeviceCategoryStore
 import com.cairocoder.mikrotekmanager.data.DeviceKnowledgeStore
+import com.cairocoder.mikrotekmanager.data.DeviceModelCatalog
+import com.cairocoder.mikrotekmanager.network.LanModelDiscovery
+import com.cairocoder.mikrotekmanager.network.ModelOnlineLookup
 import com.cairocoder.mikrotekmanager.data.SafeDnsAndWebBlock
 import com.cairocoder.mikrotekmanager.data.AppBlockCatalog
 import com.cairocoder.mikrotekmanager.data.AnalyticsDatePreset
@@ -110,6 +113,7 @@ data class MainUiState(
     val routerCollectorEnabled: Boolean? = null,
     val isSyncingAnalytics: Boolean = false,
     val isLookingUpOui: Boolean = false,
+    val isScanningModels: Boolean = false,
     val searchQuery: String = "",
     val selectedDeviceIp: String? = null,
     val consecutiveRefreshFailures: Int = 0,
@@ -159,6 +163,13 @@ data class MainUiState(
     val blockedDevices: List<NetworkDevice>
         get() = devices.filter { it.status == DeviceStatus.BLOCKED }
 
+    val autoNameableDevices: List<NetworkDevice>
+        get() = devices.filter { d ->
+            d.nickname.isBlank() &&
+                d.macAddress.isNotBlank() &&
+                (d.exactModel.isNotBlank() || !d.recommendedName(language == AppLanguage.AR).isNullOrBlank())
+        }
+
     val selectedDevice: NetworkDevice?
         get() = selectedDeviceIp?.let { ip -> devices.firstOrNull { it.ip == ip } }
 
@@ -205,6 +216,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var autoRefreshJob: Job? = null
     private var networkChangeJob: Job? = null
     private var ouiLookupJob: Job? = null
+    private var modelScanJob: Job? = null
+    private var lastAutoLanScanMillis: Long = 0L
     private var autoVpnAttemptedThisSession = false
     private var lastNetworkKey: String? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -463,6 +476,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 recomputeAnalyticsReport()
                 triggerOnlineOuiLookups(devicesWithSyncedTs)
+                triggerAutomaticModelEnrichment(devicesWithSyncedTs, snapshot.activeRoute)
             } catch (t: Throwable) {
                 val mapped = ConnectionErrorMapper.mapApiError(t)
                 _uiState.update { state ->
@@ -1259,6 +1273,207 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             )
+        }
+    }
+
+
+    // --- Deep Model Discovery (LAN mDNS/SSDP/NetBIOS + Offline Catalog + Online Lookup across ALL tabs) ---
+
+    private fun triggerAutomaticModelEnrichment(devices: List<NetworkDevice>, route: ActiveRoute) {
+        if (modelScanJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        val shouldRunLan = route == ActiveRoute.LOCAL && (now - lastAutoLanScanMillis > 5 * 60 * 1000L)
+        val rawCodeTargets = devices.filter { d ->
+            d.exactModel.isBlank() && DeviceModelCatalog.extractRawModelCode(d.hostName) != null
+        }
+        if (!shouldRunLan && rawCodeTargets.isEmpty()) return
+
+        if (shouldRunLan) lastAutoLanScanMillis = now
+        modelScanJob = viewModelScope.launch {
+            runModelDiscoveryPass(
+                targetDevices = devices,
+                allowLanScan = shouldRunLan,
+                showProgressAndToast = false
+            )
+        }
+    }
+
+    fun scanDeviceModels() {
+        if (_uiState.value.isScanningModels) return
+        modelScanJob?.cancel()
+        modelScanJob = viewModelScope.launch {
+            runModelDiscoveryPass(
+                targetDevices = _uiState.value.devices,
+                allowLanScan = true,
+                showProgressAndToast = true
+            )
+        }
+    }
+
+    private suspend fun runModelDiscoveryPass(
+        targetDevices: List<NetworkDevice>,
+        allowLanScan: Boolean,
+        showProgressAndToast: Boolean
+    ) {
+        val lang = _uiState.value.language
+        if (showProgressAndToast) {
+            _uiState.update { it.copy(isScanningModels = true) }
+        }
+        var discoveredCount = 0
+        try {
+            val savedTypes = settingsStore.loadDeviceTypes()
+            val byIp = targetDevices.associateBy { it.ip }
+            val updatedByMac = LinkedHashMap<String, Triple<String, String, DeviceType>>() // mac -> (exactModel, source, type)
+            val vendorByMac = LinkedHashMap<String, String>()
+
+            // 1. Active LAN discovery (SSDP/UPnP + mDNS/Bonjour + NetBIOS + rDNS)
+            if (allowLanScan) {
+                val unnamedOnlineIps = targetDevices
+                    .filter { it.ip.isNotBlank() && (it.nickname.isBlank() || it.exactModel.isBlank()) }
+                    .map { it.ip }
+                val lanResults = LanModelDiscovery.discoverOnLan(unnamedOnlineIps)
+                for ((ip, found) in lanResults) {
+                    val dev = byIp[ip] ?: continue
+                    val macKey = dev.macAddress.uppercase()
+                    if (macKey.isBlank()) continue
+                    if (found.exactModel.isNotBlank()) {
+                        updatedByMac[macKey] = Triple(found.exactModel, found.source, found.deviceType)
+                        if (found.vendor.isNotBlank()) vendorByMac[macKey] = found.vendor
+                    }
+                }
+            }
+
+            // 2. Offline catalog + Online model code lookup for ALL unnamed devices (Approved, Pending, AND Blocked!)
+            for (d in targetDevices) {
+                val macKey = d.macAddress.uppercase()
+                if (macKey.isBlank() || updatedByMac.containsKey(macKey)) continue
+
+                // Offline catalog check on hostname / neighborHint
+                val offlineMatch = DeviceModelCatalog.decodeAny(d.hostName)
+                    ?: DeviceModelCatalog.decodeAny(d.neighborHint)
+                if (offlineMatch != null && offlineMatch.isExactModel && d.exactModel.isBlank()) {
+                    updatedByMac[macKey] = Triple(offlineMatch.marketingName, "DHCP Model", offlineMatch.deviceType)
+                    if (offlineMatch.vendor.isNotBlank()) vendorByMac[macKey] = offlineMatch.vendor
+                    continue
+                }
+
+                // Online lookup for uncatalogued raw model codes (SM-*, CPH*, RMX*, V2*, Xiaomi)
+                val rawCode = DeviceModelCatalog.extractRawModelCode(d.hostName)
+                if (rawCode != null && d.exactModel.isBlank()) {
+                    val onlineMatch = ModelOnlineLookup.lookupModelOnline(rawCode)
+                    if (onlineMatch != null) {
+                        updatedByMac[macKey] = Triple(onlineMatch.marketingName, "Online Model", onlineMatch.deviceType)
+                        if (onlineMatch.vendor.isNotBlank()) vendorByMac[macKey] = onlineMatch.vendor
+                    }
+                }
+            }
+
+            // 3. Online OUI vendor lookup for any remaining unknown-vendor MACs across ALL 3 tabs
+            val unknownOuiMacs = targetDevices
+                .filter { d ->
+                    !d.isRandomizedMac &&
+                        d.vendorName.isBlank() &&
+                        d.macAddress.isNotBlank() &&
+                        !vendorByMac.containsKey(d.macAddress.uppercase()) &&
+                        (OuiOnlineLookup.normalizeOui6(d.macAddress)?.let { knowledgeStore.getVendor(it) } == null)
+                }
+                .map { it.macAddress }
+            if (unknownOuiMacs.isNotEmpty()) {
+                val ouiDiscovered = OuiOnlineLookup.lookupBatch(
+                    macs = unknownOuiMacs,
+                    cache = ouiCacheStore,
+                    maxPerCycle = if (showProgressAndToast) 8 else 3,
+                    delayMs = 250L
+                )
+                if (ouiDiscovered.isNotEmpty()) {
+                    applyOnlineVendorsToUiState(ouiDiscovered)
+                    discoveredCount += ouiDiscovered.size
+                }
+            }
+
+            // 4. Persist discovered exact models permanently in DeviceKnowledgeStore & apply to UI state
+            if (updatedByMac.isNotEmpty()) {
+                discoveredCount += updatedByMac.size
+                for ((macKey, info) in updatedByMac) {
+                    val (model, source, type) = info
+                    val vendor = vendorByMac[macKey].orEmpty()
+                    knowledgeStore.recordDevice(
+                        mac = macKey,
+                        vendor = vendor.takeIf { it.isNotBlank() },
+                        deviceType = type.takeIf { it != DeviceType.OTHER },
+                        exactModel = model,
+                        discoverySource = source
+                    )
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        devices = state.devices.map { d ->
+                            val macKey = d.macAddress.uppercase()
+                            val found = updatedByMac[macKey] ?: return@map d
+                            val (model, source, type) = found
+                            val foundVendor = vendorByMac[macKey].orEmpty()
+                            val resolvedType = if (savedTypes[macKey] != null) d.deviceType
+                            else if (type != DeviceType.OTHER) type else d.deviceType
+                            d.copy(
+                                exactModel = model,
+                                discoverySource = source,
+                                vendorName = d.vendorName.ifBlank { foundVendor },
+                                deviceType = resolvedType,
+                                resolvedName = if (d.nickname.isBlank()) model else d.resolvedName,
+                                recommendedNameAr = model,
+                                recommendedNameEn = model,
+                                recommendationReason = source
+                            )
+                        }
+                    )
+                }
+            }
+        } finally {
+            if (showProgressAndToast) {
+                _uiState.update {
+                    it.copy(
+                        isScanningModels = false,
+                        snackbarMessage = if (discoveredCount > 0) {
+                            if (lang == AppLanguage.EN) "Discovered $discoveredCount device model(s)!"
+                            else "تم التعرّف على $discoveredCount موديل جهاز بنجاح!"
+                        } else {
+                            if (lang == AppLanguage.EN) "Scan complete — all discoverable models are up to date"
+                            else "انتهى الفحص — كل الموديلات القابلة للتعرّف محدّثة"
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun autoNameDiscoveredDevices() {
+        val state = _uiState.value
+        val lang = state.language
+        val targets = state.autoNameableDevices
+        if (targets.isEmpty()) return
+
+        runAction(
+            if (lang == AppLanguage.EN) "Auto-named ${targets.size} device(s)"
+            else "تمت تسمية ${targets.size} أجهزة تلقائياً"
+        ) {
+            for (dev in targets) {
+                val bestName = dev.exactModel.ifBlank {
+                    dev.recommendedName(lang == AppLanguage.AR).orEmpty()
+                }.trim()
+                if (bestName.isBlank()) continue
+                runCatching {
+                    repository.renameDevice(_uiState.value.settings, dev, bestName)
+                }
+                knowledgeStore.recordDevice(
+                    mac = dev.macAddress,
+                    name = bestName,
+                    vendor = dev.vendorName,
+                    deviceType = dev.deviceType,
+                    osHint = dev.osHint,
+                    exactModel = dev.exactModel.takeIf { it.isNotBlank() },
+                    discoverySource = dev.discoverySource.takeIf { it.isNotBlank() }
+                )
+            }
         }
     }
 

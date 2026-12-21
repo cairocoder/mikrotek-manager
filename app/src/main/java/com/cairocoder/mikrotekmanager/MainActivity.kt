@@ -397,7 +397,9 @@ private fun MikrotekApp(vm: MainViewModel) {
                             onSelectCategoryFilter = vm::selectDeviceCategoryFilter,
                             onOpenCategoryManager = { showCategoryManager = true },
                             onQuickPauseDevice = { dev -> vm.pauseDevice(dev, "1h") },
-                            onQuickResumeDevice = vm::resumeDevice
+                            onQuickResumeDevice = vm::resumeDevice,
+                            onScanModels = vm::scanDeviceModels,
+                            onAutoNameDevices = vm::autoNameDiscoveredDevices
                         )
                         2 -> AnalyticsScreen(
                             state = state,
