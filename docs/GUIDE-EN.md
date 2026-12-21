@@ -1,8 +1,13 @@
-# MikroGuard User Guide — v1.5.1
+# MikroGuard User Guide — v1.6.0
 
 **MikroGuard** is the new name of *Mikrotek Manager* (same app and package; it updates over your current install without losing settings).
 
-## What's New in v1.5.1
+## What's New in v1.6.0
+- **Per-Device App & Category Blocker:** Open any approved device to toggle individual apps (`YouTube`, `TikTok`, `Facebook`, `Instagram`, `WhatsApp`, `Snapchat`, `Netflix`, `Roblox`, `Gaming`) or full categories (`Social Media`, `Streaming`, `Gaming`, `Chat`) in 1 tap. Rules use RouterOS `TLS SNI` placed before general allow rules and automatically drop `QUIC (UDP 443)` for that device while any app block is active.
+- **Deep Auto Device Identification & Online OUI Lookup:** Reads DHCP `active-host-name` and `/ip/neighbor` (`MNDP/LLDP/CDP`), queries online OUI vendor databases (`maclookup.app` + `macvendors.com` fallback) asynchronously with a permanent local cache, and classifies vendors into clean names and device icons.
+- **Smart Name Recommendations & 1-Tap Apply:** Pending request cards show `💡 Suggested` chips, and `DeviceDetailSheet` includes a 1-tap **Use Suggested Name** chip plus an on-demand **Lookup Device Online** button (including Private Wi-Fi heuristics for Android, Windows, and Apple devices).
+
+## Previous Highlights (v1.5.1)
 - **New name: MikroGuard** on the home screen, top app bar, Setup Wizard, and VPN / new-device notifications.
 - **New icon:** a router with a protective shield inside a radar ring, surrounded by network devices.
 - **About section:** open **Settings** and scroll to the **About** card to see the MikroGuard logo and version, **Developed by Said Abdul Aziem**, and clickable links to Email ([cairocoder@gmail.com](mailto:cairocoder@gmail.com)), Website ([cairocoder.com](https://cairocoder.com)), [Facebook](https://facebook.com/cairocoder), [LinkedIn](https://linkedin.com/in/cairocoder), and [X](https://x.com/cairocoder).

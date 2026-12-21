@@ -6,11 +6,13 @@ import com.cairocoder.mikrotekmanager.model.DeviceStatus
 import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RouterSnapshot
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
 import com.cairocoder.mikrotekmanager.util.DeviceIdentifier
 import com.cairocoder.mikrotekmanager.util.Formatters
+import com.cairocoder.mikrotekmanager.util.OuiOnlineLookup
 import com.cairocoder.mikrotekmanager.util.QuotaAndScheduleHelper
 import com.cairocoder.mikrotekmanager.util.TimestampFormatter
 
@@ -30,7 +32,9 @@ object DeviceAggregator {
         connectedHost: String,
         deviceTypesByMac: Map<String, DeviceType> = emptyMap(),
         pendingFirstSeenByMac: Map<String, Long> = emptyMap(),
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        neighbors: List<NeighborEntry> = emptyList(),
+        onlineVendorsByOui: Map<String, String> = emptyMap()
     ): RouterSnapshot {
         val approvedByIp = addressLists
             .filter { it.list == LIST_APPROVED && !it.disabled }
@@ -46,6 +50,13 @@ object DeviceAggregator {
 
         val leaseByIp = leases
             .filter { !it.disabled }
+            .associateBy { it.address }
+
+        val neighborByMac = neighbors
+            .filter { it.macAddress.isNotBlank() }
+            .associateBy { it.macAddress.uppercase() }
+        val neighborByIp = neighbors
+            .filter { it.address.isNotBlank() }
             .associateBy { it.address }
 
         val allIps = LinkedHashSet<String>()
@@ -80,13 +91,19 @@ object DeviceAggregator {
             val quotaBytes = QuotaAndScheduleHelper.parseQuotaBytesFromComment(queue?.comment)
             val bedtime = QuotaAndScheduleHelper.parseBedtimeScheduleFromRules(mac, firewallRules)
 
+            val neighbor = neighborByMac[mac] ?: neighborByIp[ip]
+            val onlineVendor = OuiOnlineLookup.normalizeOui6(mac)?.let { onlineVendorsByOui[it] }
+            val blockedApps = AppBlockCatalog.parseBlockedAppsForMac(mac, firewallRules)
+
             val identity = DeviceIdentifier.identify(
                 mac = mac,
                 hostName = lease?.hostName,
                 classId = lease?.classId,
                 nickname = nickname,
                 savedType = deviceTypesByMac[mac],
-                ip = ip
+                ip = ip,
+                onlineVendorName = onlineVendor,
+                neighbor = neighbor
             )
 
             val requestedAt = if (status == DeviceStatus.PENDING) {
@@ -132,7 +149,12 @@ object DeviceAggregator {
                 resolvedName = identity.displayName,
                 requestedAtMillis = requestedAt,
                 approvedAtMillis = approvedAt,
-                blockedAtMillis = blockedAt
+                blockedAtMillis = blockedAt,
+                blockedApps = blockedApps,
+                recommendedNameAr = identity.recommendedNameAr,
+                recommendedNameEn = identity.recommendedNameEn,
+                recommendationReason = identity.recommendationReason,
+                neighborHint = identity.neighborHint
             )
         }.sortedWith(
             compareBy<NetworkDevice> {

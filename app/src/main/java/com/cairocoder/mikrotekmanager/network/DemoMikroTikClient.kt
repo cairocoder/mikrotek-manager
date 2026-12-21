@@ -4,6 +4,7 @@ import com.cairocoder.mikrotekmanager.model.ActiveRoute
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
 import kotlin.random.Random
@@ -89,6 +90,16 @@ class DemoMikroTikClient : MikroTikClient {
 
     override suspend fun getFirewallRules(): List<FirewallRule> = firewallRules.toList()
 
+    override suspend fun getNeighbors(): List<NeighborEntry> = listOf(
+        NeighborEntry(
+            macAddress = "3C:7C:3F:99:10:88",
+            address = "192.168.88.43",
+            identity = "ASUS-Workstation",
+            platform = "Linux",
+            board = "x86_64"
+        )
+    )
+
     override suspend fun makeLeaseStatic(leaseId: String) {
         val idx = leases.indexOfFirst { it.id == leaseId }
         if (idx >= 0) leases[idx] = leases[idx].copy(dynamic = false)
@@ -144,6 +155,39 @@ class DemoMikroTikClient : MikroTikClient {
 
     override suspend fun removeFirewallFilterRule(ruleId: String) {
         firewallRules.removeAll { it.id == ruleId }
+    }
+
+    override suspend fun addTlsAppBlockRule(srcAddress: String, tlsHost: String, comment: String, placeBeforeId: String?) {
+        val newId = "*" + (nextId++)
+        val rule = FirewallRule(
+            id = newId,
+            chain = "forward",
+            action = "drop",
+            comment = comment,
+            disabled = false,
+            srcAddress = srcAddress,
+            protocol = "tcp",
+            dstPort = "443",
+            tlsHost = tlsHost
+        )
+        val idx = if (!placeBeforeId.isNullOrBlank()) firewallRules.indexOfFirst { it.id == placeBeforeId } else -1
+        if (idx >= 0) firewallRules.add(idx, rule) else firewallRules.add(rule)
+    }
+
+    override suspend fun addQuicDropRule(srcAddress: String, comment: String, placeBeforeId: String?) {
+        val newId = "*" + (nextId++)
+        val rule = FirewallRule(
+            id = newId,
+            chain = "forward",
+            action = "drop",
+            comment = comment,
+            disabled = false,
+            srcAddress = srcAddress,
+            protocol = "udp",
+            dstPort = "443"
+        )
+        val idx = if (!placeBeforeId.isNullOrBlank()) firewallRules.indexOfFirst { it.id == placeBeforeId } else -1
+        if (idx >= 0) firewallRules.add(idx, rule) else firewallRules.add(rule)
     }
 
     private val demoScripts = mutableMapOf<String, String>()

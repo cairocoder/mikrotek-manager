@@ -30,7 +30,19 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OndemandVideo
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -65,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.cairocoder.mikrotekmanager.data.AppBlockCatalog
 import com.cairocoder.mikrotekmanager.model.ActiveRoute
 import com.cairocoder.mikrotekmanager.model.DataQuotaPreset
 import com.cairocoder.mikrotekmanager.model.DeviceType
@@ -103,6 +116,19 @@ fun deviceTypeIcon(type: DeviceType): ImageVector = when (type) {
     DeviceType.GAMING -> Icons.Default.SportsEsports
     DeviceType.IOT -> Icons.Default.Home
     DeviceType.OTHER -> Icons.Default.DevicesOther
+}
+
+fun appBlockIcon(appId: String): ImageVector = when (appId) {
+    "youtube" -> Icons.Default.OndemandVideo
+    "tiktok" -> Icons.Default.Movie
+    "facebook" -> Icons.Default.Public
+    "instagram" -> Icons.Default.PhotoCamera
+    "whatsapp" -> Icons.Default.Chat
+    "snapchat" -> Icons.Default.PhotoCamera
+    "netflix" -> Icons.Default.Tv
+    "roblox" -> Icons.Default.SportsEsports
+    "gaming" -> Icons.Default.SportsEsports
+    else -> Icons.Default.Apps
 }
 
 @Composable
@@ -205,7 +231,12 @@ fun DeviceDetailSheet(
     onResumeDevice: () -> Unit,
     onSetBedtime: (String, String) -> Unit,
     onRemoveBedtime: () -> Unit,
-    onBlock: () -> Unit
+    onBlock: () -> Unit,
+    isActionRunning: Boolean = false,
+    isLookingUpOui: Boolean = false,
+    onToggleAppBlock: (String, Boolean) -> Unit = { _, _ -> },
+    onToggleCategoryBlock: (String, Boolean) -> Unit = { _, _ -> },
+    onLookupOnline: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     var nameInput by remember(device.macAddress) { mutableStateOf(device.displayName) }
@@ -320,6 +351,124 @@ fun DeviceDetailSheet(
                     Text(strings.save)
                 }
             }
+
+            val suggestedName = device.recommendedName(strings.isArabic)
+            if (!suggestedName.isNullOrBlank() && suggestedName != device.nickname) {
+                AssistChip(
+                    onClick = {
+                        nameInput = suggestedName
+                        onRename(suggestedName)
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(16.dp))
+                    },
+                    label = {
+                        Text(
+                            text = if (strings.isArabic) "اعتماد الاسم المقترح: $suggestedName" else "Use Suggested: $suggestedName",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                )
+            }
+
+            if (device.macAddress.isNotBlank()) {
+                OutlinedButton(
+                    onClick = onLookupOnline,
+                    enabled = !isLookingUpOui && !device.isRandomizedMac,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isLookingUpOui) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            device.isRandomizedMac -> if (strings.isArabic) "MAC عشوائي (Private Wi-Fi)" else "Randomized MAC (Private Wi-Fi)"
+                            isLookingUpOui -> if (strings.isArabic) "جاري البحث أونلاين..." else "Looking up online..."
+                            else -> if (strings.isArabic) "بحث أونلاين عن نوع الجهاز" else "Lookup Device Online"
+                        },
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            // 2b. Per-Device App & Category Blocker
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.Shield, contentDescription = null, tint = RoseRed, modifier = Modifier.size(18.dp))
+                Text(
+                    text = if (strings.isArabic) "حظر التطبيقات والفئات" else "App & Category Blocker",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Text(
+                text = if (strings.isArabic) "فئات سريعة" else "Quick Categories",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AppBlockCatalog.categories.forEach { category ->
+                    val isBlocked = AppBlockCatalog.isCategoryFullyBlocked(category, device.blockedApps)
+                    FilterChip(
+                        selected = isBlocked,
+                        enabled = !isActionRunning,
+                        onClick = { onToggleCategoryBlock(category.id, !isBlocked) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = RoseRed.copy(alpha = 0.2f),
+                            selectedLabelColor = RoseRed,
+                            selectedLeadingIconColor = RoseRed
+                        ),
+                        label = {
+                            Text(category.label(strings.language), style = MaterialTheme.typography.labelSmall)
+                        }
+                    )
+                }
+            }
+            Text(
+                text = if (strings.isArabic) "تطبيقات محددة" else "Individual Apps",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AppBlockCatalog.apps.forEach { app ->
+                    val isBlocked = device.blockedApps.contains(app.id)
+                    FilterChip(
+                        selected = isBlocked,
+                        enabled = !isActionRunning,
+                        onClick = { onToggleAppBlock(app.id, !isBlocked) },
+                        leadingIcon = {
+                            Icon(appBlockIcon(app.id), contentDescription = null, modifier = Modifier.size(15.dp))
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = RoseRed.copy(alpha = 0.2f),
+                            selectedLabelColor = RoseRed,
+                            selectedLeadingIconColor = RoseRed
+                        ),
+                        label = {
+                            Text(app.label(strings.language), style = MaterialTheme.typography.labelSmall)
+                        }
+                    )
+                }
+            }
+            Text(
+                text = if (strings.isArabic) {
+                    "يتم حظر QUIC (UDP 443) تلقائياً لهذا الجهاز أثناء تفعيل حظر أي تطبيق لضمان عدم تجاوز الحظر."
+                } else {
+                    "QUIC (UDP 443) is automatically blocked for this device while any app block is active."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             HorizontalDivider()
 

@@ -3,6 +3,7 @@ package com.cairocoder.mikrotekmanager.network
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
 import com.cairocoder.mikrotekmanager.util.Formatters
@@ -41,7 +42,7 @@ object RouterOsRestParser {
                     id = o.optString(".id", ""),
                     address = address,
                     macAddress = o.optString("mac-address", o.optString("active-mac-address", "")).uppercase(),
-                    hostName = o.optString("host-name", ""),
+                    hostName = o.optString("host-name", "").ifBlank { o.optString("active-host-name", "") },
                     comment = o.optString("comment", ""),
                     status = o.optString("status", ""),
                     dynamic = parseBool(o, "dynamic", true),
@@ -117,7 +118,34 @@ object RouterOsRestParser {
                     comment = o.optString("comment", ""),
                     disabled = parseBool(o, "disabled", false),
                     srcMacAddress = o.optString("src-mac-address", "").uppercase(),
-                    time = o.optString("time", "")
+                    time = o.optString("time", ""),
+                    srcAddress = Formatters.normalizeIp(o.optString("src-address", "")),
+                    protocol = o.optString("protocol", ""),
+                    dstPort = o.optString("dst-port", ""),
+                    tlsHost = o.optString("tls-host", ""),
+                    connectionState = o.optString("connection-state", ""),
+                    srcAddressList = o.optString("src-address-list", "")
+                )
+            )
+        }
+        return result
+    }
+
+    fun parseNeighbors(json: String): List<NeighborEntry> {
+        val array = JSONArray(json)
+        val result = ArrayList<NeighborEntry>(array.length())
+        for (i in 0 until array.length()) {
+            val o = array.getJSONObject(i)
+            val mac = o.optString("mac-address", "").trim().uppercase()
+            val addr = Formatters.normalizeIp(o.optString("address", o.optString("address4", "")))
+            if (mac.isEmpty() && addr.isEmpty()) continue
+            result.add(
+                NeighborEntry(
+                    macAddress = mac,
+                    address = addr,
+                    identity = o.optString("identity", "").trim(),
+                    platform = o.optString("platform", "").trim(),
+                    board = o.optString("board", "").trim()
                 )
             )
         }

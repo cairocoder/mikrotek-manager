@@ -420,7 +420,12 @@ private fun MikrotekApp(vm: MainViewModel) {
                 onBlock = {
                     vm.selectDevice(null)
                     vm.rejectDevice(device)
-                }
+                },
+                isActionRunning = state.isActionRunning,
+                isLookingUpOui = state.isLookingUpOui,
+                onToggleAppBlock = { appId, block -> vm.toggleAppBlock(device, appId, block) },
+                onToggleCategoryBlock = { catId, block -> vm.toggleCategoryBlock(device, catId, block) },
+                onLookupOnline = { vm.lookupDeviceOnline(device) }
             )
         }
 

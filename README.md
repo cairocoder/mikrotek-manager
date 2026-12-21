@@ -1,14 +1,22 @@
-# MikroGuard — v1.5.1
+# MikroGuard — v1.6.0
 
 > **MikroGuard** is the new name of *Mikrotek Manager* (same app, same package `com.cairocoder.mikrotekmanager`).
 
 A modern, bilingual (**Arabic RTL / English LTR**) Android app for managing your home **MikroTik RouterOS 7** network — device approval/blocking, live speed & data quotas, parental controls, real-time new-device alerts, and a **built-in native OpenVPN 3 (`libovpn3.so`) client** for 1-tap remote management over 4G/5G.
 
-**Latest Release:** [v1.5.1 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
+**Latest Release:** [v1.6.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
 
 ---
 
-## What's New in v1.5.1
+## What's New in v1.6.0
+
+- **Per-Device App & Category Blocker:** Block apps (`YouTube`, `TikTok`, `Facebook`, `Instagram`, `WhatsApp`, `Snapchat`, `Netflix`, `Roblox`, `Gaming`) or full categories (`Social Media`, `Streaming`, `Gaming`, `Chat`) per device in 1 tap via RouterOS `TLS SNI (tls-host)` firewall rules placed cleanly ahead of `approved_devices` accept rules — with automatic **QUIC (`UDP 443`)** blocking while any app block is active (and automatic cleanup when unblocked).
+- **Deep Auto Device Identification & Online OUI Lookup:** Reads DHCP `active-host-name` and `/ip/neighbor` (`MNDP/LLDP/CDP`) hints, automatically queries online MAC/OUI vendor APIs (`maclookup.app` with `macvendors.com` fallback) with a permanent local cache (`oui_cache_v1.json`) and gentle rate-limiting, and classifies 50+ consumer/network/IoT/PC vendors into clean display names and icons.
+- **Smart Name Recommendations & 1-Tap Apply:** Shows `💡 Suggested` chips on Pending Request cards and a 1-tap **Use Suggested Name** chip + **Lookup Device Online** button in `DeviceDetailSheet` — including Private Wi-Fi randomized-MAC heuristics (Android DHCP, Windows `MSFT`, and Apple/iOS fingerprints).
+
+---
+
+## Previous Highlights (v1.5.1)
 
 - **New Name & Brand: MikroGuard** — the app is now called **MikroGuard** on your home screen, in the top bar, the Setup Wizard, and in VPN / new-device notifications. Your existing install upgrades in place via OTA with all settings and VPN configuration preserved.
 - **New Launcher Icon:** A router with a protective shield inside a radar ring and three orbiting device nodes, delivered as an Android Adaptive Icon (safe-zone scaled so nothing is clipped on circle, squircle, or rounded-square launchers) plus legacy and round icons for every density.
@@ -65,7 +73,12 @@ Release signing uses environment variables (`MIKROTEK_KEYSTORE_PATH`, `MIKROTEK_
 
 **MikroGuard** هو الاسم الجديد لتطبيق *Mikrotek Manager*.
 
-### ما الجديد في v1.5.1
+### ما الجديد في v1.6.0
+- **حظر التطبيقات والفئات لكل جهاز:** احظر تطبيقات محددة (`YouTube`، `TikTok`، `Facebook`، `Instagram`، `WhatsApp`، `Snapchat`، `Netflix`، `Roblox`، `Gaming`) أو فئات كاملة (`سوشيال ميديا`، `فيديو وبث`، `ألعاب`، `محادثات`) عن أي جهاز بضغطة واحدة عبر قواعد `TLS SNI` مع حظر `QUIC (UDP 443)` تلقائياً أثناء تفعيل الحظر وإزالته تلقائياً عند فك الحظر.
+- **تعرّف أعمق على الأجهزة وبحث أونلاين عن الـ OUI:** قراءة `active-host-name` و `/ip/neighbor` + بحث أونلاين تلقائي عن الشركة المصنّعة للـ MAC مع كاش محلي دائم وتصنيف ذكي لنوع الجهاز.
+- **اقتراحات ذكية لأسماء الأجهزة واعتماد بضغطة واحدة:** بطاقة اقتراح `💡 اقتراح` على طلبات الاتصال الجديدة وزر **اعتماد الاسم المقترح** و**بحث أونلاين عن نوع الجهاز** داخل تفاصيل الجهاز (حتى لأجهزة Private Wi-Fi العشوائية).
+
+### ما جاء في v1.5.1
 - **اسم وهوية جديدة: MikroGuard** — يظهر الاسم الجديد على الشاشة الرئيسية وفي الشريط العلوي ومعالج الإعداد وإشعارات الـ VPN والأجهزة الجديدة، مع التحديث فوق النسخة الحالية بدون فقدان أي إعدادات.
 - **أيقونة جديدة** على شكل راوتر بدرع حماية داخل حلقة رادار وحولها ثلاث أجهزة، بمقاسات Adaptive Icon مظبوطة لا تُقص على أي شكل أيقونة.
 - **قسم جديد «حول التطبيق»** في **الإعدادات** يعرض شعار MikroGuard والإصدار، و**تطوير: Said Abdul Aziem**، وروابط قابلة للضغط: البريد `cairocoder@gmail.com`، الموقع `cairocoder.com`، وفيسبوك ولينكدإن و X.

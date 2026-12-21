@@ -3,6 +3,7 @@ package com.cairocoder.mikrotekmanager.network
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
 import com.cairocoder.mikrotekmanager.util.Formatters
@@ -133,7 +134,7 @@ class RouterOsNativeClient(
                     id = m[".id"].orEmpty(),
                     address = addr,
                     macAddress = (m["mac-address"] ?: m["active-mac-address"]).orEmpty().uppercase(),
-                    hostName = m["host-name"].orEmpty(),
+                    hostName = m["host-name"].orEmpty().ifBlank { m["active-host-name"].orEmpty() },
                     comment = m["comment"].orEmpty(),
                     status = m["status"].orEmpty(),
                     dynamic = m["dynamic"] != "false",
@@ -195,10 +196,37 @@ class RouterOsNativeClient(
                     chain = m["chain"].orEmpty(),
                     action = m["action"].orEmpty(),
                     comment = m["comment"].orEmpty(),
-                    disabled = m["disabled"] == "true"
+                    disabled = m["disabled"] == "true",
+                    srcMacAddress = m["src-mac-address"].orEmpty().uppercase(),
+                    time = m["time"].orEmpty(),
+                    srcAddress = Formatters.normalizeIp(m["src-address"]),
+                    protocol = m["protocol"].orEmpty(),
+                    dstPort = m["dst-port"].orEmpty(),
+                    tlsHost = m["tls-host"].orEmpty(),
+                    connectionState = m["connection-state"].orEmpty(),
+                    srcAddressList = m["src-address-list"].orEmpty()
                 )
             }
         }
+    }
+
+    override suspend fun getNeighbors(): List<NeighborEntry> = withContext(Dispatchers.IO) {
+        runCatching {
+            withConnection { input, output ->
+                execute(input, output, listOf("/ip/neighbor/print")).mapNotNull { m ->
+                    val mac = m["mac-address"].orEmpty().trim().uppercase()
+                    val addr = Formatters.normalizeIp(m["address"] ?: m["address4"])
+                    if (mac.isEmpty() && addr.isEmpty()) return@mapNotNull null
+                    NeighborEntry(
+                        macAddress = mac,
+                        address = addr,
+                        identity = m["identity"].orEmpty().trim(),
+                        platform = m["platform"].orEmpty().trim(),
+                        board = m["board"].orEmpty().trim()
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     override suspend fun makeLeaseStatic(leaseId: String) = withContext(Dispatchers.IO) {
@@ -339,6 +367,80 @@ class RouterOsNativeClient(
                 input, output,
                 listOf("/ip/firewall/filter/set", "=.id=$ruleId", "=disabled=$flag")
             )
+        }
+        Unit
+    }
+
+    override suspend fun addFirewallFilterRule(
+        chain: String,
+        action: String,
+        srcMacAddress: String,
+        time: String,
+        comment: String
+    ) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(
+                input, output,
+                listOf(
+                    "/ip/firewall/filter/add",
+                    "=chain=$chain",
+                    "=action=$action",
+                    "=src-mac-address=$srcMacAddress",
+                    "=time=$time",
+                    "=comment=$comment"
+                )
+            )
+        }
+        Unit
+    }
+
+    override suspend fun removeFirewallFilterRule(ruleId: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/ip/firewall/filter/remove", "=.id=$ruleId"))
+        }
+        Unit
+    }
+
+    override suspend fun addTlsAppBlockRule(
+        srcAddress: String,
+        tlsHost: String,
+        comment: String,
+        placeBeforeId: String?
+    ) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            val cmd = mutableListOf(
+                "/ip/firewall/filter/add",
+                "=chain=forward",
+                "=action=drop",
+                "=protocol=tcp",
+                "=dst-port=443",
+                "=src-address=$srcAddress",
+                "=tls-host=$tlsHost",
+                "=comment=$comment"
+            )
+            if (!placeBeforeId.isNullOrBlank()) cmd.add("=place-before=$placeBeforeId")
+            execute(input, output, cmd)
+        }
+        Unit
+    }
+
+    override suspend fun addQuicDropRule(
+        srcAddress: String,
+        comment: String,
+        placeBeforeId: String?
+    ) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            val cmd = mutableListOf(
+                "/ip/firewall/filter/add",
+                "=chain=forward",
+                "=action=drop",
+                "=protocol=udp",
+                "=dst-port=443",
+                "=src-address=$srcAddress",
+                "=comment=$comment"
+            )
+            if (!placeBeforeId.isNullOrBlank()) cmd.add("=place-before=$placeBeforeId")
+            execute(input, output, cmd)
         }
         Unit
     }

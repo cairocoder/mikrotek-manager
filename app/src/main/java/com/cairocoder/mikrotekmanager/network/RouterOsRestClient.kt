@@ -3,6 +3,7 @@ package com.cairocoder.mikrotekmanager.network
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +62,12 @@ class RouterOsRestClient(
 
     override suspend fun getFirewallRules(): List<FirewallRule> = withContext(Dispatchers.IO) {
         RouterOsRestParser.parseFirewallRules(request("GET", "/ip/firewall/filter"))
+    }
+
+    override suspend fun getNeighbors(): List<NeighborEntry> = withContext(Dispatchers.IO) {
+        runCatching {
+            RouterOsRestParser.parseNeighbors(request("GET", "/ip/neighbor"))
+        }.getOrDefault(emptyList())
     }
 
     override suspend fun makeLeaseStatic(leaseId: String) = withContext(Dispatchers.IO) {
@@ -149,6 +156,58 @@ class RouterOsRestClient(
 
     override suspend fun removeFirewallFilterRule(ruleId: String) = withContext(Dispatchers.IO) {
         request("DELETE", "/ip/firewall/filter/$ruleId")
+        Unit
+    }
+
+    override suspend fun addTlsAppBlockRule(
+        srcAddress: String,
+        tlsHost: String,
+        comment: String,
+        placeBeforeId: String?
+    ) = withContext(Dispatchers.IO) {
+        val obj = JSONObject()
+            .put("chain", "forward")
+            .put("action", "drop")
+            .put("protocol", "tcp")
+            .put("dst-port", "443")
+            .put("src-address", srcAddress)
+            .put("tls-host", tlsHost)
+            .put("comment", comment)
+        if (!placeBeforeId.isNullOrBlank()) {
+            val withPlace = JSONObject(obj.toString()).put("place-before", placeBeforeId)
+            runCatching {
+                request("POST", "/ip/firewall/filter/add", withPlace.toString())
+            }.onFailure {
+                request("PUT", "/ip/firewall/filter", obj.toString())
+            }
+        } else {
+            request("PUT", "/ip/firewall/filter", obj.toString())
+        }
+        Unit
+    }
+
+    override suspend fun addQuicDropRule(
+        srcAddress: String,
+        comment: String,
+        placeBeforeId: String?
+    ) = withContext(Dispatchers.IO) {
+        val obj = JSONObject()
+            .put("chain", "forward")
+            .put("action", "drop")
+            .put("protocol", "udp")
+            .put("dst-port", "443")
+            .put("src-address", srcAddress)
+            .put("comment", comment)
+        if (!placeBeforeId.isNullOrBlank()) {
+            val withPlace = JSONObject(obj.toString()).put("place-before", placeBeforeId)
+            runCatching {
+                request("POST", "/ip/firewall/filter/add", withPlace.toString())
+            }.onFailure {
+                request("PUT", "/ip/firewall/filter", obj.toString())
+            }
+        } else {
+            request("PUT", "/ip/firewall/filter", obj.toString())
+        }
         Unit
     }
 

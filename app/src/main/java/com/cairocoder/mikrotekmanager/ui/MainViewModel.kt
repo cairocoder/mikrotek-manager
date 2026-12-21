@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.cairocoder.mikrotekmanager.BuildConfig
 import android.content.Context
 import com.cairocoder.mikrotekmanager.data.AnalyticsAggregator
+import com.cairocoder.mikrotekmanager.data.AppBlockCatalog
 import com.cairocoder.mikrotekmanager.data.AnalyticsDatePreset
 import com.cairocoder.mikrotekmanager.data.AnalyticsReport
 import com.cairocoder.mikrotekmanager.data.AnalyticsSortOption
@@ -34,6 +35,9 @@ import com.cairocoder.mikrotekmanager.model.RouterSettings
 import com.cairocoder.mikrotekmanager.notifications.NewDeviceMonitorWorker
 import com.cairocoder.mikrotekmanager.notifications.NewDeviceNotifier
 import com.cairocoder.mikrotekmanager.util.AppLanguage
+import com.cairocoder.mikrotekmanager.util.DeviceIdentifier
+import com.cairocoder.mikrotekmanager.util.OuiCacheStore
+import com.cairocoder.mikrotekmanager.util.OuiOnlineLookup
 import com.cairocoder.mikrotekmanager.util.OtaReleaseInfo
 import com.cairocoder.mikrotekmanager.util.OtaUpdateManager
 import com.cairocoder.mikrotekmanager.util.QrCodeManager
@@ -95,6 +99,7 @@ data class MainUiState(
     val analyticsReport: AnalyticsReport = AnalyticsReport.empty(LocalDate.now().minusDays(6), LocalDate.now()),
     val routerCollectorEnabled: Boolean? = null,
     val isSyncingAnalytics: Boolean = false,
+    val isLookingUpOui: Boolean = false,
     val searchQuery: String = "",
     val selectedDeviceIp: String? = null
 ) {
@@ -150,6 +155,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = SettingsStore(application)
     private val repository = MikroTikRepository()
     private val usageHistoryStore = UsageHistoryStore(application)
+    private val ouiCacheStore = OuiCacheStore(File(application.filesDir, "oui_cache_v1.json"))
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -164,6 +170,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var autoRefreshJob: Job? = null
     private var networkChangeJob: Job? = null
+    private var ouiLookupJob: Job? = null
     private var autoVpnAttemptedThisSession = false
     private var lastNetworkKey: String? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -361,7 +368,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     settings = settings,
                     preferVpn = builtInVpnConnected(),
                     deviceTypesByMac = settingsStore.loadDeviceTypes(),
-                    pendingFirstSeenByMac = firstSeenMap
+                    pendingFirstSeenByMac = firstSeenMap,
+                    onlineVendorsByOui = ouiCacheStore.getAllKnownVendors()
                 )
                 val pending = snapshot.devices.filter { it.status == DeviceStatus.PENDING }
                 val syncedFirstSeen = settingsStore.syncPendingFirstSeen(pending.map { it.macAddress })
@@ -390,6 +398,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 recomputeAnalyticsReport()
+                triggerOnlineOuiLookups(devicesWithSyncedTs)
             } catch (t: Throwable) {
                 val mapped = ConnectionErrorMapper.mapApiError(t)
                 _uiState.update {
@@ -947,6 +956,153 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.getOrNull()
     }
 
+    // --- Per-Device App & Category Blocker ---
+
+    fun toggleAppBlock(device: NetworkDevice, appId: String, block: Boolean) {
+        val app = AppBlockCatalog.appById(appId) ?: return
+        val lang = _uiState.value.language
+        val msg = if (block) {
+            if (lang == AppLanguage.EN) "Blocked ${app.labelEn} on ${device.displayName}"
+            else "تم حظر ${app.labelAr} عن ${device.displayName}"
+        } else {
+            if (lang == AppLanguage.EN) "Unblocked ${app.labelEn} on ${device.displayName}"
+            else "تم إلغاء حظر ${app.labelAr} عن ${device.displayName}"
+        }
+        runAction(msg) {
+            repository.toggleDeviceAppBlock(
+                settings = _uiState.value.settings,
+                device = device,
+                appId = appId,
+                block = block,
+                preferVpn = builtInVpnConnected()
+            )
+        }
+    }
+
+    fun toggleCategoryBlock(device: NetworkDevice, categoryId: String, block: Boolean) {
+        val cat = AppBlockCatalog.categoryById(categoryId) ?: return
+        val lang = _uiState.value.language
+        val msg = if (block) {
+            if (lang == AppLanguage.EN) "Blocked ${cat.labelEn} on ${device.displayName}"
+            else "تم حظر فئة ${cat.labelAr} عن ${device.displayName}"
+        } else {
+            if (lang == AppLanguage.EN) "Unblocked ${cat.labelEn} on ${device.displayName}"
+            else "تم إلغاء حظر فئة ${cat.labelAr} عن ${device.displayName}"
+        }
+        runAction(msg) {
+            repository.toggleDeviceCategoryBlock(
+                settings = _uiState.value.settings,
+                device = device,
+                categoryId = categoryId,
+                block = block,
+                preferVpn = builtInVpnConnected()
+            )
+        }
+    }
+
+    // --- Online OUI Vendor Lookup ---
+
+    private fun triggerOnlineOuiLookups(devices: List<NetworkDevice>) {
+        if (ouiLookupJob?.isActive == true) return
+        val unknownMacs = devices
+            .filter { !it.isRandomizedMac && it.vendorName.isBlank() && it.macAddress.isNotBlank() }
+            .map { it.macAddress }
+        if (unknownMacs.isEmpty()) return
+
+        ouiLookupJob = viewModelScope.launch {
+            val discovered = OuiOnlineLookup.lookupBatch(
+                macs = unknownMacs,
+                cache = ouiCacheStore,
+                maxPerCycle = 3,
+                delayMs = 350L
+            )
+            if (discovered.isNotEmpty()) {
+                applyOnlineVendorsToUiState(discovered)
+            }
+        }
+    }
+
+    fun lookupDeviceOnline(device: NetworkDevice) {
+        val lang = _uiState.value.language
+        if (device.macAddress.isBlank()) return
+        if (device.isRandomizedMac) {
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (lang == AppLanguage.EN) {
+                        "Private Wi-Fi uses a randomized MAC — online vendor lookup isn't available"
+                    } else {
+                        "الجهاز يستخدم MAC عشوائي (Private Wi-Fi) — لا يمكن البحث عن الشركة أونلاين"
+                    }
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLookingUpOui = true) }
+            val oui6 = OuiOnlineLookup.normalizeOui6(device.macAddress)
+            val vendor = if (oui6 != null) {
+                val found = OuiOnlineLookup.lookupVendorOnline(device.macAddress)
+                ouiCacheStore.put(oui6, found)
+                found
+            } else null
+
+            if (!vendor.isNullOrBlank() && oui6 != null) {
+                applyOnlineVendorsToUiState(mapOf(oui6 to vendor))
+                val classified = DeviceIdentifier.classifyVendor(vendor)?.vendorName ?: vendor
+                _uiState.update {
+                    it.copy(
+                        isLookingUpOui = false,
+                        snackbarMessage = if (lang == AppLanguage.EN) {
+                            "Identified vendor: $classified"
+                        } else {
+                            "تم التعرف على الشركة: $classified"
+                        }
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isLookingUpOui = false,
+                        snackbarMessage = if (lang == AppLanguage.EN) {
+                            "No online vendor record found for this MAC"
+                        } else {
+                            "لم يتم العثور على اسم شركة لهذا الـ MAC أونلاين"
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyOnlineVendorsToUiState(discovered: Map<String, String>) {
+        val savedTypes = settingsStore.loadDeviceTypes()
+        _uiState.update { state ->
+            state.copy(
+                devices = state.devices.map { d ->
+                    val oui6 = OuiOnlineLookup.normalizeOui6(d.macAddress)
+                    val rawVendor = oui6?.let { discovered[it] } ?: return@map d
+                    val id = DeviceIdentifier.identify(
+                        mac = d.macAddress,
+                        hostName = d.hostName,
+                        classId = null,
+                        nickname = d.nickname,
+                        savedType = savedTypes[d.macAddress.uppercase()],
+                        ip = d.ip,
+                        onlineVendorName = rawVendor
+                    )
+                    d.copy(
+                        vendorName = id.vendorName.ifBlank { d.vendorName },
+                        deviceType = if (savedTypes[d.macAddress.uppercase()] != null) d.deviceType else id.deviceType,
+                        resolvedName = if (d.nickname.isBlank()) id.displayName else d.resolvedName,
+                        recommendedNameAr = id.recommendedNameAr ?: d.recommendedNameAr,
+                        recommendedNameEn = id.recommendedNameEn ?: d.recommendedNameEn,
+                        recommendationReason = id.recommendationReason ?: d.recommendationReason
+                    )
+                }
+            )
+        }
+    }
+
     private fun runAction(successMessage: String, block: suspend () -> Unit) {
         viewModelScope.launch {
             _uiState.update { it.copy(isActionRunning = true) }
@@ -955,7 +1111,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val snapshot = repository.fetchSnapshot(
                     settings = _uiState.value.settings,
                     preferVpn = builtInVpnConnected(),
-                    deviceTypesByMac = settingsStore.loadDeviceTypes()
+                    deviceTypesByMac = settingsStore.loadDeviceTypes(),
+                    pendingFirstSeenByMac = settingsStore.loadPendingFirstSeenMap(),
+                    onlineVendorsByOui = ouiCacheStore.getAllKnownVendors()
                 )
                 _uiState.update {
                     it.copy(

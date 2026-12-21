@@ -72,6 +72,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.cairocoder.mikrotekmanager.BuildConfig
+import com.cairocoder.mikrotekmanager.data.AppBlockCatalog
 import com.cairocoder.mikrotekmanager.model.ConnectionMode
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RefreshInterval
@@ -174,6 +175,21 @@ private fun PendingDeviceCard(
             }
 
             LtrText(device.macAddress, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, monospace = true)
+            val suggested = if (device.nickname.isBlank()) device.recommendedName(strings.isArabic) else null
+            if (!suggested.isNullOrBlank()) {
+                Surface(
+                    color = SkyBlue.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = if (strings.isArabic) "💡 اقتراح: $suggested" else "💡 Suggested: $suggested",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SkyBlue,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
             device.requestedAtMillis?.let { ts ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Default.Schedule, contentDescription = null, tint = AmberWarn, modifier = Modifier.size(14.dp))
@@ -253,6 +269,7 @@ fun DevicesScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ApprovedDeviceCard(
     device: NetworkDevice,
@@ -318,8 +335,11 @@ private fun ApprovedDeviceCard(
                 }
             }
 
-            if (device.isPaused || device.bedtimeSchedule != null || device.isQuotaExceeded) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (device.isPaused || device.bedtimeSchedule != null || device.isQuotaExceeded || device.blockedApps.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     if (device.isPaused) {
                         Surface(color = AmberWarn.copy(alpha = 0.18f), shape = RoundedCornerShape(6.dp)) {
                             Text(
@@ -346,6 +366,17 @@ private fun ApprovedDeviceCard(
                         Surface(color = RoseRed.copy(alpha = 0.18f), shape = RoundedCornerShape(6.dp)) {
                             Text(
                                 text = strings.quotaExceededBadge,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RoseRed,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (device.blockedApps.isNotEmpty()) {
+                        Surface(color = RoseRed.copy(alpha = 0.16f), shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = AppBlockCatalog.formatBlockedSummary(device.blockedApps, strings.isArabic),
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = RoseRed,

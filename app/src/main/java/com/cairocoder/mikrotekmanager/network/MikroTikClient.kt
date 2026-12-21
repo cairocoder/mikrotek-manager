@@ -3,6 +3,7 @@ package com.cairocoder.mikrotekmanager.network
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
 import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
 
@@ -12,6 +13,7 @@ interface MikroTikClient {
     suspend fun getAddressLists(): List<AddressListEntry>
     suspend fun getSimpleQueues(): List<SimpleQueueEntry>
     suspend fun getFirewallRules(): List<FirewallRule>
+    suspend fun getNeighbors(): List<NeighborEntry> = emptyList()
 
     suspend fun makeLeaseStatic(leaseId: String)
     suspend fun updateLeaseComment(leaseId: String, comment: String)
@@ -29,6 +31,8 @@ interface MikroTikClient {
     suspend fun setFirewallRuleDisabled(ruleId: String, disabled: Boolean)
     suspend fun addFirewallFilterRule(chain: String, action: String, srcMacAddress: String, time: String, comment: String) {}
     suspend fun removeFirewallFilterRule(ruleId: String) {}
+    suspend fun addTlsAppBlockRule(srcAddress: String, tlsHost: String, comment: String, placeBeforeId: String? = null) {}
+    suspend fun addQuicDropRule(srcAddress: String, comment: String, placeBeforeId: String? = null) {}
     suspend fun ensureQuotaEnforcerScheduler(name: String, interval: String, scriptSource: String) {}
 
     suspend fun getSystemScriptSource(name: String): String? = null

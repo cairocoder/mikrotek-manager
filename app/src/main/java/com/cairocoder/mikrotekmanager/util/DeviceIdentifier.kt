@@ -1,6 +1,7 @@
 package com.cairocoder.mikrotekmanager.util
 
 import com.cairocoder.mikrotekmanager.model.DeviceType
+import com.cairocoder.mikrotekmanager.model.NeighborEntry
 import java.util.Locale
 
 data class VendorInfo(
@@ -13,7 +14,11 @@ data class DeviceIdentity(
     val vendorName: String,
     val osHint: String,
     val deviceType: DeviceType,
-    val isRandomizedMac: Boolean
+    val isRandomizedMac: Boolean,
+    val recommendedNameAr: String? = null,
+    val recommendedNameEn: String? = null,
+    val recommendationReason: String? = null,
+    val neighborHint: String = ""
 )
 
 object DeviceIdentifier {
@@ -392,18 +397,178 @@ object DeviceIdentifier {
         }
     }
 
+    fun classifyVendor(rawVendor: String?): VendorInfo? {
+        val raw = rawVendor?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val lower = raw.lowercase(Locale.US)
+        return when {
+            lower.contains("apple") -> VendorInfo("Apple", DeviceType.PHONE)
+            lower.contains("samsung") -> VendorInfo("Samsung", DeviceType.PHONE)
+            lower.contains("xiaomi") || lower.contains("redmi") || lower.contains("poco") -> VendorInfo("Xiaomi", DeviceType.PHONE)
+            lower.contains("realme") -> VendorInfo("Realme", DeviceType.PHONE)
+            lower.contains("vivo") -> VendorInfo("Vivo", DeviceType.PHONE)
+            lower.contains("oppo") || lower.contains("guangdong oppo") -> VendorInfo("OPPO", DeviceType.PHONE)
+            lower.contains("oneplus") -> VendorInfo("OnePlus", DeviceType.PHONE)
+            lower.contains("honor") -> VendorInfo("Honor", DeviceType.PHONE)
+            lower.contains("huawei") -> VendorInfo("Huawei", DeviceType.PHONE)
+            lower.contains("tecno") || lower.contains("transsion") -> VendorInfo("Tecno", DeviceType.PHONE)
+            lower.contains("infinix") -> VendorInfo("Infinix", DeviceType.PHONE)
+            lower.contains("motorola") -> VendorInfo("Motorola", DeviceType.PHONE)
+            lower.contains("nokia") || lower.contains("hmd global") -> VendorInfo("Nokia", DeviceType.PHONE)
+            lower.contains("google") -> VendorInfo("Google", DeviceType.PHONE)
+            lower.contains("sony interactive") || lower.contains("playstation") -> VendorInfo("PlayStation", DeviceType.GAMING)
+            lower.contains("nintendo") -> VendorInfo("Nintendo", DeviceType.GAMING)
+            lower.contains("xbox") -> VendorInfo("Xbox", DeviceType.GAMING)
+            lower.contains("sony") -> VendorInfo("Sony", DeviceType.TV)
+            lower.contains("lg electronics") || lower == "lg" || lower.startsWith("lg ") -> VendorInfo("LG", DeviceType.TV)
+            lower.contains("hisense") -> VendorInfo("Hisense TV", DeviceType.TV)
+            lower.contains("tcl") -> VendorInfo("TCL TV", DeviceType.TV)
+            lower.contains("roku") -> VendorInfo("Roku", DeviceType.TV)
+            lower.contains("amazon") -> VendorInfo("Amazon", DeviceType.IOT)
+            lower.contains("espressif") -> VendorInfo("Espressif", DeviceType.IOT)
+            lower.contains("tuya") -> VendorInfo("Tuya", DeviceType.IOT)
+            lower.contains("shelly") || lower.contains("allterco") -> VendorInfo("Shelly", DeviceType.IOT)
+            lower.contains("sonoff") || lower.contains("itead") -> VendorInfo("Sonoff", DeviceType.IOT)
+            lower.contains("hikvision") || lower.contains("hangzhou hikvision") -> VendorInfo("Hikvision", DeviceType.IOT)
+            lower.contains("dahua") -> VendorInfo("Dahua", DeviceType.IOT)
+            lower.contains("ezviz") -> VendorInfo("EZVIZ", DeviceType.IOT)
+            lower.contains("reolink") -> VendorInfo("Reolink", DeviceType.IOT)
+            lower.contains("tp-link") || lower.contains("tplink") -> VendorInfo("TP-Link", DeviceType.IOT)
+            lower.contains("ubiquiti") -> VendorInfo("Ubiquiti", DeviceType.IOT)
+            lower.contains("mikrotik") || lower.contains("routerboard") -> VendorInfo("MikroTik", DeviceType.IOT)
+            lower.contains("d-link") || lower.contains("dlink") -> VendorInfo("D-Link", DeviceType.IOT)
+            lower.contains("netgear") -> VendorInfo("Netgear", DeviceType.IOT)
+            lower.contains("tenda") -> VendorInfo("Tenda", DeviceType.IOT)
+            lower.contains("mercusys") -> VendorInfo("Mercusys", DeviceType.IOT)
+            lower.contains("ring ") || lower == "ring" -> VendorInfo("Ring", DeviceType.IOT)
+            lower.contains("philips") || lower.contains("signify") -> VendorInfo("Philips Hue", DeviceType.IOT)
+            lower.contains("raspberry pi") -> VendorInfo("Raspberry Pi", DeviceType.IOT)
+            lower.contains("canon") -> VendorInfo("Canon Printer", DeviceType.IOT)
+            lower.contains("epson") || lower.contains("seiko epson") -> VendorInfo("Epson Printer", DeviceType.IOT)
+            lower.contains("brother") -> VendorInfo("Brother Printer", DeviceType.IOT)
+            lower.contains("intel") -> VendorInfo("Intel", DeviceType.LAPTOP)
+            lower.contains("dell") -> VendorInfo("Dell", DeviceType.LAPTOP)
+            lower.contains("hewlett") || lower == "hp" || lower.startsWith("hp ") -> VendorInfo("HP", DeviceType.LAPTOP)
+            lower.contains("lenovo") -> VendorInfo("Lenovo", DeviceType.LAPTOP)
+            lower.contains("asustek") || lower.contains("asus") -> VendorInfo("ASUS", DeviceType.LAPTOP)
+            lower.contains("acer") -> VendorInfo("Acer", DeviceType.LAPTOP)
+            lower.contains("microsoft") -> VendorInfo("Microsoft", DeviceType.LAPTOP)
+            lower.contains("realtek") -> VendorInfo("Realtek", DeviceType.LAPTOP)
+            lower.contains("mediatek") -> VendorInfo("MediaTek", DeviceType.PHONE)
+            lower.contains("hon hai") || lower.contains("foxconn") -> VendorInfo("Foxconn", DeviceType.LAPTOP)
+            lower.contains("azurewave") -> VendorInfo("AzureWave", DeviceType.LAPTOP)
+            lower.contains("liteon") || lower.contains("lite-on") -> VendorInfo("Lite-On", DeviceType.LAPTOP)
+            else -> {
+                val cleaned = raw
+                    .replace(Regex("""(?i),?\s*(co\.?\s*,?\s*ltd\.?|inc\.?|corp\.?|corporation|limited|llc|gmbh|s\.a\.|technologies|technology|electronics|communications)\b.*"""), "")
+                    .trim()
+                    .take(28)
+                    .ifBlank { raw.take(28) }
+                VendorInfo(cleaned, DeviceType.OTHER)
+            }
+        }
+    }
+
+    private fun buildNeighborHint(neighbor: NeighborEntry?): String {
+        if (neighbor == null) return ""
+        val id = neighbor.identity.trim()
+        val plat = neighbor.platform.trim()
+        val board = neighbor.board.trim()
+        return when {
+            plat.isNotBlank() && id.isNotBlank() && !id.contains(plat, ignoreCase = true) -> "$plat $id"
+            id.isNotBlank() -> id
+            plat.isNotBlank() && board.isNotBlank() -> "$plat $board"
+            plat.isNotBlank() -> plat
+            board.isNotBlank() -> board
+            else -> ""
+        }
+    }
+
+    private fun buildRecommendation(
+        vendor: VendorInfo?,
+        osHint: String,
+        resolvedType: DeviceType,
+        randomized: Boolean,
+        hasRealHost: Boolean,
+        neighborHint: String
+    ): Triple<String?, String?, String?> {
+        if (neighborHint.isNotBlank()) {
+            return Triple(neighborHint, neighborHint, "Neighbor")
+        }
+        if (vendor != null) {
+            val v = vendor.vendorName
+            val (ar, en) = when (resolvedType) {
+                DeviceType.PHONE -> "موبايل $v" to "$v Phone"
+                DeviceType.LAPTOP -> "لابتوب $v" to "$v Laptop"
+                DeviceType.TV -> "تلفزيون $v" to "$v TV"
+                DeviceType.GAMING -> "جهاز ألعاب $v" to "$v Gaming"
+                DeviceType.IOT -> "جهاز ذكي $v" to "$v Smart IoT"
+                DeviceType.OTHER -> "جهاز $v" to "$v Device"
+            }
+            return Triple(ar, en, "OUI")
+        }
+        if (randomized) {
+            return when (osHint) {
+                "Android" -> Triple(
+                    "موبايل أندرويد (Private Wi-Fi)",
+                    "Android Phone (Private Wi-Fi)",
+                    "DHCP + Private Wi-Fi"
+                )
+                "Windows" -> Triple(
+                    "كمبيوتر ويندوز",
+                    "Windows PC",
+                    "DHCP + Private Wi-Fi"
+                )
+                "iOS" -> Triple(
+                    "آيفون / آيباد (Private Wi-Fi)",
+                    "iPhone / iPad (Private Wi-Fi)",
+                    "DHCP + Private Wi-Fi"
+                )
+                "macOS" -> Triple(
+                    "ماك بوك / ماك",
+                    "MacBook / Mac",
+                    "DHCP + Private Wi-Fi"
+                )
+                else -> if (!hasRealHost) {
+                    Triple(
+                        "آيفون / جهاز أبل غالباً",
+                        "Likely iPhone / Apple",
+                        "Private Wi-Fi Heuristic"
+                    )
+                } else {
+                    Triple(null, null, null)
+                }
+            }
+        }
+        return when (osHint) {
+            "Android" -> Triple("موبايل أندرويد", "Android Phone", "DHCP class-id")
+            "Windows" -> Triple("كمبيوتر ويندوز", "Windows PC", "DHCP class-id")
+            "iOS" -> Triple("آيفون / آيباد", "iPhone / iPad", "DHCP class-id")
+            "macOS" -> Triple("ماك بوك / ماك", "MacBook / Mac", "DHCP class-id")
+            "PlayStation" -> Triple("بلايستيشن", "PlayStation", "DHCP class-id")
+            "Xbox" -> Triple("إكس بوكس", "Xbox", "DHCP class-id")
+            "IoT" -> Triple("جهاز ذكي IoT", "Smart IoT Device", "DHCP class-id")
+            else -> Triple(null, null, null)
+        }
+    }
+
     fun identify(
         mac: String?,
         hostName: String?,
         classId: String?,
         nickname: String?,
         savedType: DeviceType? = null,
-        ip: String = ""
+        ip: String = "",
+        onlineVendorName: String? = null,
+        neighbor: NeighborEntry? = null
     ): DeviceIdentity {
         val normMac = normalizeMac(mac)
         val randomized = isRandomizedMac(normMac)
-        val vendor = if (randomized) null else lookupVendor(normMac)
+        val offlineVendor = if (randomized) null else lookupVendor(normMac)
+        val onlineVendor = if (randomized || offlineVendor != null) null else classifyVendor(onlineVendorName)
+        val vendor = offlineVendor ?: onlineVendor
         val (osHint, classType) = parseClassIdHint(classId)
+        val neighborHint = buildNeighborHint(neighbor)
 
         val cleanNick = nickname?.trim().orEmpty()
         val cleanHost = hostName?.trim().orEmpty()
@@ -412,6 +577,7 @@ object DeviceIdentifier {
         val resolvedName = when {
             cleanNick.isNotBlank() -> cleanNick
             hasRealHost -> cleanHost
+            neighborHint.isNotBlank() -> neighborHint
             vendor != null && osHint.isNotBlank() -> "${vendor.vendorName} ($osHint)"
             vendor != null -> "${vendor.vendorName} Device"
             randomized && osHint.isNotBlank() -> "$osHint (Private Wi-Fi)"
@@ -421,19 +587,39 @@ object DeviceIdentifier {
             else -> "Unknown Device"
         }
 
-        val hostGuessed = DeviceType.guessFromName("$cleanNick $cleanHost")
+        val hostGuessed = DeviceType.guessFromName("$cleanNick $cleanHost $neighborHint")
+        val neighborType = if (neighborHint.isNotBlank() &&
+            (neighbor?.platform.orEmpty().contains("mikrotik", ignoreCase = true) ||
+                neighbor?.platform.orEmpty().contains("ubiquiti", ignoreCase = true) ||
+                neighbor?.platform.orEmpty().contains("cisco", ignoreCase = true))
+        ) DeviceType.IOT else null
+
         val resolvedType = savedType
             ?: (if (hostGuessed != DeviceType.OTHER) hostGuessed else null)
             ?: classType
+            ?: neighborType
             ?: vendor?.defaultType
             ?: (if (randomized) DeviceType.PHONE else DeviceType.OTHER)
+
+        val (recAr, recEn, recReason) = buildRecommendation(
+            vendor = vendor,
+            osHint = osHint,
+            resolvedType = resolvedType,
+            randomized = randomized,
+            hasRealHost = hasRealHost,
+            neighborHint = neighborHint
+        )
 
         return DeviceIdentity(
             displayName = resolvedName,
             vendorName = vendor?.vendorName.orEmpty(),
             osHint = osHint,
             deviceType = resolvedType,
-            isRandomizedMac = randomized
+            isRandomizedMac = randomized,
+            recommendedNameAr = recAr,
+            recommendedNameEn = recEn,
+            recommendationReason = recReason,
+            neighborHint = neighborHint
         )
     }
 

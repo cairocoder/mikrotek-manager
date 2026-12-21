@@ -203,13 +203,15 @@ class MikroTikRepository(
         settings: RouterSettings,
         preferVpn: Boolean = false,
         deviceTypesByMac: Map<String, DeviceType> = emptyMap(),
-        pendingFirstSeenByMac: Map<String, Long> = emptyMap()
+        pendingFirstSeenByMac: Map<String, Long> = emptyMap(),
+        onlineVendorsByOui: Map<String, String> = emptyMap()
     ): RouterSnapshot {
         return runWithActiveClient(settings, preferVpn) { resolved ->
             val leases = resolved.client.getDhcpLeases()
             val lists = resolved.client.getAddressLists()
             val queues = resolved.client.getSimpleQueues()
             val rules = resolved.client.getFirewallRules()
+            val neighbors = runCatching { resolved.client.getNeighbors() }.getOrDefault(emptyList())
             DeviceAggregator.buildSnapshot(
                 leases = leases,
                 addressLists = lists,
@@ -218,7 +220,9 @@ class MikroTikRepository(
                 activeRoute = resolved.route,
                 connectedHost = resolved.host,
                 deviceTypesByMac = deviceTypesByMac,
-                pendingFirstSeenByMac = pendingFirstSeenByMac
+                pendingFirstSeenByMac = pendingFirstSeenByMac,
+                neighbors = neighbors,
+                onlineVendorsByOui = onlineVendorsByOui
             )
         }
     }
@@ -463,6 +467,92 @@ class MikroTikRepository(
             val prefix = QuotaAndScheduleHelper.schedulePrefixForMac(device.macAddress)
             val existing = client.getFirewallRules().filter { it.comment.startsWith(prefix, ignoreCase = true) }
             existing.forEach { runCatching { client.removeFirewallFilterRule(it.id) } }
+        }
+    }
+
+    suspend fun toggleDeviceAppBlock(
+        settings: RouterSettings,
+        device: NetworkDevice,
+        appId: String,
+        block: Boolean,
+        preferVpn: Boolean = false
+    ) {
+        toggleDeviceAppsBlock(settings, device, listOf(appId), block, preferVpn)
+    }
+
+    suspend fun toggleDeviceCategoryBlock(
+        settings: RouterSettings,
+        device: NetworkDevice,
+        categoryId: String,
+        block: Boolean,
+        preferVpn: Boolean = false
+    ) {
+        val category = AppBlockCatalog.categoryById(categoryId) ?: return
+        toggleDeviceAppsBlock(settings, device, category.appIds, block, preferVpn)
+    }
+
+    suspend fun toggleDeviceAppsBlock(
+        settings: RouterSettings,
+        device: NetworkDevice,
+        appIds: List<String>,
+        block: Boolean,
+        preferVpn: Boolean = false
+    ) {
+        if (device.macAddress.isBlank() || device.ip.isBlank() || appIds.isEmpty()) return
+        runWithActiveClient(settings, preferVpn) { resolved ->
+            val client = resolved.client
+            val rules = client.getFirewallRules()
+            val placeBeforeId = AppBlockCatalog.findPlaceBeforeRuleId(rules)
+            val quicTag = AppBlockCatalog.quicCommentTag(device.macAddress)
+            val removedIds = HashSet<String>()
+
+            if (block) {
+                for (rawId in appIds) {
+                    val app = AppBlockCatalog.appById(rawId) ?: continue
+                    val tag = AppBlockCatalog.appCommentTag(device.macAddress, app.id)
+                    // Clean up any stale rules for this exact app tag first
+                    rules.filter { it.comment.equals(tag, ignoreCase = true) }.forEach { r ->
+                        if (removedIds.add(r.id)) runCatching { client.removeFirewallFilterRule(r.id) }
+                    }
+                    for (domain in app.domains) {
+                        client.addTlsAppBlockRule(
+                            srcAddress = device.ip,
+                            tlsHost = domain,
+                            comment = tag,
+                            placeBeforeId = placeBeforeId
+                        )
+                    }
+                }
+                val hasQuic = rules.any { !it.disabled && it.comment.equals(quicTag, ignoreCase = true) }
+                if (!hasQuic) {
+                    client.addQuicDropRule(
+                        srcAddress = device.ip,
+                        comment = quicTag,
+                        placeBeforeId = placeBeforeId
+                    )
+                }
+            } else {
+                val targetTags = appIds.mapNotNull { AppBlockCatalog.appById(it)?.id }
+                    .map { AppBlockCatalog.appCommentTag(device.macAddress, it).lowercase() }
+                    .toSet()
+
+                rules.filter { targetTags.contains(it.comment.lowercase()) }.forEach { r ->
+                    if (removedIds.add(r.id)) runCatching { client.removeFirewallFilterRule(r.id) }
+                }
+
+                // Check if any OTHER app-block rules still remain for this MAC
+                val macPrefix = AppBlockCatalog.appPrefixForMac(device.macAddress)
+                val anyRemaining = rules.any { r ->
+                    !removedIds.contains(r.id) &&
+                        !r.disabled &&
+                        r.comment.startsWith(macPrefix, ignoreCase = true)
+                }
+                if (!anyRemaining) {
+                    rules.filter { it.comment.equals(quicTag, ignoreCase = true) }.forEach { r ->
+                        if (removedIds.add(r.id)) runCatching { client.removeFirewallFilterRule(r.id) }
+                    }
+                }
+            }
         }
     }
 }

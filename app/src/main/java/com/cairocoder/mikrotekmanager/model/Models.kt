@@ -166,6 +166,14 @@ data class SimpleQueueEntry(
     val disabled: Boolean = false
 )
 
+data class NeighborEntry(
+    val macAddress: String,
+    val address: String = "",
+    val identity: String = "",
+    val platform: String = "",
+    val board: String = ""
+)
+
 data class FirewallRule(
     val id: String,
     val chain: String,
@@ -173,7 +181,13 @@ data class FirewallRule(
     val comment: String = "",
     val disabled: Boolean = false,
     val srcMacAddress: String = "",
-    val time: String = ""
+    val time: String = "",
+    val srcAddress: String = "",
+    val protocol: String = "",
+    val dstPort: String = "",
+    val tlsHost: String = "",
+    val connectionState: String = "",
+    val srcAddressList: String = ""
 )
 
 data class NetworkDevice(
@@ -205,8 +219,15 @@ data class NetworkDevice(
     val resolvedName: String = "",
     val requestedAtMillis: Long? = null,
     val approvedAtMillis: Long? = null,
-    val blockedAtMillis: Long? = null
+    val blockedAtMillis: Long? = null,
+    val blockedApps: Set<String> = emptySet(),
+    val recommendedNameAr: String? = null,
+    val recommendedNameEn: String? = null,
+    val recommendationReason: String? = null,
+    val neighborHint: String = ""
 ) {
+    fun recommendedName(isArabic: Boolean): String? =
+        if (isArabic) recommendedNameAr ?: recommendedNameEn else recommendedNameEn ?: recommendedNameAr
     val displayName: String
         get() = nickname.ifBlank { resolvedName.ifBlank { hostName.ifBlank { "جهاز غير مسمى ($ip)" } } }
 
