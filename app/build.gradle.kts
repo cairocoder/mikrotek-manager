@@ -21,12 +21,20 @@ android {
         }
     }
 
+    val keystoreFile = file(System.getenv("KEYSTORE_FILE") ?: "../release-keystore.jks")
+    val hasReleaseKeystore = keystoreFile.exists() &&
+        !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
+        !System.getenv("KEY_ALIAS").isNullOrBlank() &&
+        !System.getenv("KEY_PASSWORD").isNullOrBlank()
+
     signingConfigs {
-        create("release") {
-            storeFile = file("../release-keystore.jks")
-            storePassword = "mikrotek2026"
-            keyAlias = "mikrotek"
-            keyPassword = "mikrotek2026"
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
         }
     }
 
@@ -34,7 +42,9 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
