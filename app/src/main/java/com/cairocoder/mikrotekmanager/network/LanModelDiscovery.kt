@@ -17,6 +17,8 @@ import java.net.MulticastSocket
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import android.content.Context
+import android.net.wifi.WifiManager
 
 data class LanDiscoveredDevice(
     val ip: String,
@@ -49,7 +51,9 @@ object LanModelDiscovery {
     )
 
     suspend fun discoverOnLan(
-        targetIps: List<String> = emptyList()
+        targetIps: List<String> = emptyList(),
+        context: Context? = null,
+        enableMulticast: Boolean = true
     ): Map<String, LanDiscoveredDevice> = withContext(Dispatchers.IO) {
         val merged = ConcurrentHashMap<String, LanDiscoveredDevice>()
 
@@ -62,16 +66,36 @@ object LanModelDiscovery {
             }
         }
 
+        // Android drops incoming multicast/broadcast unless a MulticastLock is held.
+        val lock = if (enableMulticast && context != null) runCatching {
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            wifi?.createMulticastLock("mikroguard-model-scan")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }.getOrNull() else null
+
+        val ips = targetIps.filter { it.isNotBlank() }.distinct().take(40)
+        try {
         coroutineScope {
-            val ssdpDeferred = async { runCatching { discoverSsdp() }.getOrDefault(emptyList()) }
-            val mdnsDeferred = async { runCatching { discoverMdns() }.getOrDefault(emptyList()) }
+            val ssdpDeferred = async { if (enableMulticast) runCatching { discoverSsdp() }.getOrDefault(emptyList()) else emptyList() }
+            val mdnsDeferred = async { if (enableMulticast) runCatching { discoverMdns() }.getOrDefault(emptyList()) else emptyList() }
             val nbDeferred = async {
-                if (targetIps.isEmpty()) emptyList()
-                else runCatching { discoverNetBiosAndRdns(targetIps.distinct().take(24)) }.getOrDefault(emptyList())
+                if (ips.isEmpty()) emptyList()
+                else runCatching { discoverNetBiosAndRdns(ips) }.getOrDefault(emptyList())
+            }
+            // Targeted unicast probes per device IP (work even when the AP isolates multicast,
+            // and reach the home LAN over the remote VPN tunnel).
+            val unicastDeferred = ips.map { ip ->
+                async(Dispatchers.IO) { runCatching { probeUnicast(ip) }.getOrDefault(emptyList()) }
             }
 
-            val all = ssdpDeferred.await() + mdnsDeferred.await() + nbDeferred.await()
+            val all = ssdpDeferred.await() + mdnsDeferred.await() + nbDeferred.await() +
+                unicastDeferred.awaitAll().flatten()
             for (item in all) putBest(item)
+        }
+        } finally {
+            runCatching { if (lock?.isHeld == true) lock.release() }
         }
 
         merged.toMap()
@@ -79,6 +103,7 @@ object LanModelDiscovery {
 
     private fun sourcePriority(source: String): Int = when (source) {
         "mDNS" -> 4
+        "SmartView" -> 4
         "UPnP" -> 3
         "NetBIOS" -> 2
         "rDNS" -> 1
@@ -529,6 +554,115 @@ object LanModelDiscovery {
             steps++
         }
         return sb.toString() to (if (endPos >= 0) endPos else pos)
+    }
+
+    private suspend fun probeUnicast(ip: String): List<LanDiscoveredDevice> = coroutineScope {
+        val tv = async(Dispatchers.IO) { runCatching { probeSamsungSmartView(ip) }.getOrNull() }
+        val ssdp = async(Dispatchers.IO) { runCatching { probeUnicastSsdp(ip) }.getOrNull() }
+        listOfNotNull(tv.await(), ssdp.await())
+    }
+
+    private fun probeSamsungSmartView(ip: String): LanDiscoveredDevice? {
+        val conn = (URL("http://$ip:8001/api/v2/").openConnection() as? HttpURLConnection) ?: return null
+        val body = try {
+            conn.connectTimeout = 800
+            conn.readTimeout = 800
+            conn.requestMethod = "GET"
+            conn.instanceFollowRedirects = false
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(2048)
+                var total = 0
+                while (total < 65536) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    total += n
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+        return parseSamsungSmartViewJson(body, ip)
+    }
+
+    /** Pure parser for Samsung SmartView / Tizen TV info JSON (http://<ip>:8001/api/v2/). */
+    fun parseSamsungSmartViewJson(json: String, ip: String = ""): LanDiscoveredDevice? {
+        if (json.isBlank()) return null
+        return runCatching {
+            val root = org.json.JSONObject(json)
+            val dev = root.optJSONObject("device")
+            fun pick(key: String): String =
+                dev?.optString(key, "")?.trim().orEmpty().ifBlank { root.optString(key, "").trim() }
+            val modelName = pick("modelName").ifBlank { pick("model") }
+            val friendly = pick("name").ifBlank { root.optString("name", "").trim() }
+            val type = pick("type")
+            val looksSamsung = modelName.isNotBlank() ||
+                type.contains("samsung", true) || friendly.contains("samsung", true) ||
+                root.has("device") && (dev?.has("wifiMac") == true || dev?.has("networkType") == true)
+            if (!looksSamsung) return null
+            val decoded = DeviceModelCatalog.decodeAny(modelName)
+            val base = when {
+                decoded != null -> decoded.marketingName
+                modelName.isNotBlank() -> "Samsung Smart TV ($modelName)"
+                else -> "Samsung Smart TV"
+            }
+            val cleanFriendly = friendly.replace(Regex("""^\[[^\]]*\]\s*"""), "").trim()
+            val display = if (cleanFriendly.isNotBlank() &&
+                !cleanFriendly.equals(base, true) &&
+                !cleanFriendly.equals("samsung", true) &&
+                !base.contains(cleanFriendly, true)
+            ) "$base ($cleanFriendly)" else base
+            LanDiscoveredDevice(
+                ip = ip,
+                exactModel = display.take(60),
+                vendor = "Samsung",
+                deviceType = DeviceType.TV,
+                source = "SmartView",
+                rawFriendlyName = friendly
+            )
+        }.getOrNull()
+    }
+
+    private fun probeUnicastSsdp(ip: String): LanDiscoveredDevice? {
+        val socket = DatagramSocket()
+        var location: String? = null
+        try {
+            socket.soTimeout = 350
+            val msg = (
+                "M-SEARCH * HTTP/1.1\r\n" +
+                    "HOST: $ip:1900\r\n" +
+                    "MAN: \"ssdp:discover\"\r\n" +
+                    "MX: 1\r\n" +
+                    "ST: ssdp:all\r\n\r\n"
+                ).toByteArray(Charsets.US_ASCII)
+            socket.send(DatagramPacket(msg, msg.size, InetSocketAddress(ip, SSDP_PORT)))
+            val deadline = System.currentTimeMillis() + 900L
+            val buf = ByteArray(2048)
+            while (System.currentTimeMillis() < deadline && location == null) {
+                val pkt = DatagramPacket(buf, buf.size)
+                try {
+                    socket.receive(pkt)
+                    val resp = String(pkt.data, 0, pkt.length, Charsets.UTF_8)
+                    location = resp.lineSequence()
+                        .firstOrNull { it.startsWith("LOCATION:", ignoreCase = true) }
+                        ?.substringAfter(':')?.trim()
+                        ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        } finally {
+            runCatching { socket.close() }
+        }
+        val loc = location ?: return null
+        // Only trust descriptions hosted by the probed device itself.
+        val host = runCatching { URL(loc).host }.getOrNull()
+        if (host != ip) return null
+        val xml = fetchBoundedText(loc, timeoutMs = 1200, maxBytes = 65536) ?: return null
+        return parseSsdpDeviceXml(xml, ip)
     }
 
     private fun fetchBoundedText(urlStr: String, timeoutMs: Int, maxBytes: Int): String? {

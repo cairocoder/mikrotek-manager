@@ -83,6 +83,7 @@ import com.cairocoder.mikrotekmanager.ui.DevicesScreen
 import com.cairocoder.mikrotekmanager.ui.MainViewModel
 import com.cairocoder.mikrotekmanager.ui.MikroGuardDuotoneIcon
 import com.cairocoder.mikrotekmanager.ui.MikroGuardIcon
+import com.cairocoder.mikrotekmanager.ui.MikroGuardPullToRefreshBox
 import com.cairocoder.mikrotekmanager.ui.WarmGold
 import com.cairocoder.mikrotekmanager.ui.WarmGoldSoft
 import com.cairocoder.mikrotekmanager.ui.MikrotekTheme
@@ -380,66 +381,106 @@ private fun MikrotekApp(vm: MainViewModel) {
 
                 Box(modifier = Modifier.weight(1f)) {
                     when (selectedTab) {
-                        0 -> PendingScreen(
-                            state = state,
-                            onApprove = vm::approveDevice,
-                            onReject = vm::rejectDevice,
-                            onSwitchTab = { selectedTab = it },
-                            onOpenCategoryManager = { showCategoryManager = true },
-                            onPauseCategory = { cat, pause -> vm.pauseCategoryDevices(cat, pause) },
-                            onApplyCategory = vm::applyCategoryToAllDevices,
-                            onToggleVpn = vm::toggleVpn
-                        )
-                        1 -> DevicesScreen(
-                            state = state,
-                            onSearchChange = vm::setSearchQuery,
-                            onSelectDevice = { vm.selectDevice(it.ip) },
-                            onSelectCategoryFilter = vm::selectDeviceCategoryFilter,
-                            onOpenCategoryManager = { showCategoryManager = true },
-                            onQuickPauseDevice = { dev -> vm.pauseDevice(dev, "1h") },
-                            onQuickResumeDevice = vm::resumeDevice,
-                            onScanModels = vm::scanDeviceModels,
-                            onAutoNameDevices = vm::autoNameDiscoveredDevices
-                        )
-                        2 -> AnalyticsScreen(
-                            state = state,
-                            onSelectDateRange = { from, to -> vm.setAnalyticsDateRange(from, to) },
-                            onSelectPreset = vm::selectAnalyticsPreset,
-                            onSelectSort = vm::setAnalyticsSort,
-                            onSelectCategoryFilter = vm::selectAnalyticsCategoryFilter,
-                            onSearchChange = vm::setAnalyticsSearchQuery,
-                            onSyncRouter = { vm.syncRouterAnalytics(silent = false) },
-                            onEnableRouterCollector = vm::enableRouterUsageCollector,
-                            onExportCsvFile = { vm.exportAnalyticsCsvFile(context) }
-                        )
-                        3 -> BlockedScreen(
-                            state = state,
-                            onUnblock = vm::approveDevice
-                        )
-                        else -> SettingsScreen(
-                            state = state,
-                            onSelectLanguage = vm::setLanguage,
-                            onToggleNotifications = vm::setNewDeviceNotificationsEnabled,
-                            onSaveSettings = { vm.updateSettings(it, triggerRefresh = true) },
-                            onTestConnection = vm::testConnection,
-                            onToggleDefaultBlock = vm::toggleDefaultBlock,
-                            onRunAutoVpnSetup = vm::runAutoVpnSetup,
-                            onSaveManualVpn = vm::saveManualVpnConfig,
-                            onPickOvpnFile = { ovpnPicker.launch(arrayOf("*/*")) },
-                            onUpdateVpnCredentials = vm::updateVpnCredentials,
-                            onToggleVpnAutoConnect = vm::setVpnAutoConnect,
-                            onToggleVpn = vm::toggleVpn,
-                            onClearVpn = vm::clearVpnConfig,
-                            onOpenVpnLogs = { showVpnLogs = true },
-                            onOpenSetupWizard = vm::openSetupWizard,
-                            onOpenQrShare = { showQrShare = true },
-                            onOpenQrImport = { showQrImport = true },
-                            onCheckUpdates = { vm.checkForUpdates(silent = false) },
-                            onRefreshHealth = vm::refreshRouterHealth,
-                            onPingRouter = vm::pingRouter,
-                            onRebootRouter = vm::rebootRouter,
-                            onOpenTimeline = { showActivityTimeline = true }
-                        )
+                        0 -> MikroGuardPullToRefreshBox(
+                            isRefreshing = state.isPullRefreshing,
+                            onRefresh = { vm.pullToRefresh() }
+                        ) {
+                            PendingScreen(
+                                state = state,
+                                onApprove = vm::approveDevice,
+                                onReject = vm::rejectDevice,
+                                onSwitchTab = { selectedTab = it },
+                                onOpenCategoryManager = { showCategoryManager = true },
+                                onPauseCategory = { cat, pause -> vm.pauseCategoryDevices(cat, pause) },
+                                onApplyCategory = vm::applyCategoryToAllDevices,
+                                onToggleVpn = vm::toggleVpn,
+                                onSelectDevice = { vm.selectDevice(it.ip) },
+                                onSmartScan = vm::scanDeviceModels,
+                                onCheckType = vm::checkDeviceType,
+                                onToggleHomeWideAdultBlock = vm::setHomeWideAdultBlock
+                            )
+                        }
+                        1 -> MikroGuardPullToRefreshBox(
+                            isRefreshing = state.isPullRefreshing,
+                            onRefresh = { vm.pullToRefresh() }
+                        ) {
+                            DevicesScreen(
+                                state = state,
+                                onSearchChange = vm::setSearchQuery,
+                                onSelectDevice = { vm.selectDevice(it.ip) },
+                                onSelectCategoryFilter = vm::selectDeviceCategoryFilter,
+                                onOpenCategoryManager = { showCategoryManager = true },
+                                onQuickPauseDevice = { dev -> vm.pauseDevice(dev, "1h") },
+                                onQuickResumeDevice = vm::resumeDevice,
+                                onScanModels = vm::scanDeviceModels,
+                                onAutoNameDevices = vm::autoNameDiscoveredDevices,
+                                onCheckType = vm::checkDeviceType
+                            )
+                        }
+                        2 -> MikroGuardPullToRefreshBox(
+                            isRefreshing = state.isPullRefreshing,
+                            onRefresh = { vm.pullToRefresh(includeAnalyticsSync = true) }
+                        ) {
+                            AnalyticsScreen(
+                                state = state,
+                                onSelectDateRange = { from, to -> vm.setAnalyticsDateRange(from, to) },
+                                onSelectPreset = vm::selectAnalyticsPreset,
+                                onSelectSort = vm::setAnalyticsSort,
+                                onSelectCategoryFilter = vm::selectAnalyticsCategoryFilter,
+                                onSearchChange = vm::setAnalyticsSearchQuery,
+                                onSyncRouter = { vm.syncRouterAnalytics(silent = false) },
+                                onEnableRouterCollector = vm::enableRouterUsageCollector,
+                                onExportCsvFile = { vm.exportAnalyticsCsvFile(context) },
+                                onToggleTrafficFlow = vm::toggleTrafficFlow,
+                                onRefreshDeepAnalytics = { vm.refreshDeepAnalytics(silent = true) },
+                                onOpenDeepDrillDown = vm::openDeepDrillDown,
+                                onDrillIntoCategory = vm::drillIntoCategory,
+                                onDrillIntoApp = vm::drillIntoApp,
+                                onDrillBack = vm::drillBack,
+                                onCloseDeepDrillDown = vm::closeDeepDrillDown,
+                                onRetryDeepDrillDown = vm::retryDeepDrillDown
+                            )
+                        }
+                        3 -> MikroGuardPullToRefreshBox(
+                            isRefreshing = state.isPullRefreshing,
+                            onRefresh = { vm.pullToRefresh() }
+                        ) {
+                            BlockedScreen(
+                                state = state,
+                                onUnblock = vm::approveDevice,
+                                onSelectDevice = { vm.selectDevice(it.ip) },
+                                onCheckType = vm::checkDeviceType
+                            )
+                        }
+                        else -> MikroGuardPullToRefreshBox(
+                            isRefreshing = state.isPullRefreshing,
+                            onRefresh = { vm.pullToRefresh() }
+                        ) {
+                            SettingsScreen(
+                                state = state,
+                                onSelectLanguage = vm::setLanguage,
+                                onToggleNotifications = vm::setNewDeviceNotificationsEnabled,
+                                onSaveSettings = { vm.updateSettings(it, triggerRefresh = true) },
+                                onTestConnection = vm::testConnection,
+                                onToggleDefaultBlock = vm::toggleDefaultBlock,
+                                onRunAutoVpnSetup = vm::runAutoVpnSetup,
+                                onSaveManualVpn = vm::saveManualVpnConfig,
+                                onPickOvpnFile = { ovpnPicker.launch(arrayOf("*/*")) },
+                                onUpdateVpnCredentials = vm::updateVpnCredentials,
+                                onToggleVpnAutoConnect = vm::setVpnAutoConnect,
+                                onToggleVpn = vm::toggleVpn,
+                                onClearVpn = vm::clearVpnConfig,
+                                onOpenVpnLogs = { showVpnLogs = true },
+                                onOpenSetupWizard = vm::openSetupWizard,
+                                onOpenQrShare = { showQrShare = true },
+                                onOpenQrImport = { showQrImport = true },
+                                onCheckUpdates = { vm.checkForUpdates(silent = false) },
+                                onRefreshHealth = vm::refreshRouterHealth,
+                                onPingRouter = vm::pingRouter,
+                                onRebootRouter = vm::rebootRouter,
+                                onOpenTimeline = { showActivityTimeline = true }
+                            )
+                        }
                     }
                 }
             }
@@ -470,7 +511,20 @@ private fun MikrotekApp(vm: MainViewModel) {
                 onAssignCategory = { catId -> vm.assignDeviceCategory(device, catId) },
                 onToggleSafeDns = { enabled -> vm.setDeviceSafeDns(device, enabled) },
                 onAddBlockedWebsite = { dom -> vm.setDeviceCustomWebsiteBlock(device, dom, true) },
-                onRemoveBlockedWebsite = { dom -> vm.setDeviceCustomWebsiteBlock(device, dom, false) }
+                onRemoveBlockedWebsite = { dom -> vm.setDeviceCustomWebsiteBlock(device, dom, false) },
+                onApprovePending = {
+                    vm.selectDevice(null)
+                    vm.approveDevice(device)
+                },
+                onRejectPending = {
+                    vm.selectDevice(null)
+                    vm.rejectDevice(device)
+                },
+                onScanModel = vm::scanDeviceModels,
+                homeWideSafeDnsEnabled = state.homeWideSafeDnsEnabled,
+                isScanningModels = state.isScanningModels,
+                onCheckType = { vm.checkDeviceType(device) },
+                isCheckingType = device.macAddress.uppercase() in state.checkingDeviceMacs
             )
         }
 

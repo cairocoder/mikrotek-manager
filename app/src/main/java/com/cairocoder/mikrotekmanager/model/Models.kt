@@ -157,7 +157,8 @@ data class DhcpLease(
     val lastSeen: String = "",
     val disabled: Boolean = false,
     val classId: String = "",
-    val clientId: String = ""
+    val clientId: String = "",
+    val server: String = ""
 )
 
 data class AddressListEntry(
@@ -204,7 +205,9 @@ data class FirewallRule(
     val dstPort: String = "",
     val tlsHost: String = "",
     val connectionState: String = "",
-    val srcAddressList: String = ""
+    val srcAddressList: String = "",
+    val dstAddressList: String = "",
+    val dynamic: Boolean = false
 )
 
 data class NatRule(
@@ -259,7 +262,10 @@ data class NetworkDevice(
     val safeDnsEnabled: Boolean = false,
     val customBlockedDomains: Set<String> = emptySet(),
     val exactModel: String = "",
-    val discoverySource: String = ""
+    val discoverySource: String = "",
+    val dhcpClassId: String = "",
+    val dhcpClientId: String = "",
+    val dhcpServer: String = ""
 ) {
     fun recommendedName(isArabic: Boolean): String? =
         if (isArabic) recommendedNameAr ?: recommendedNameEn else recommendedNameEn ?: recommendedNameAr
@@ -291,5 +297,6 @@ data class RouterSnapshot(
     val defaultBlockEnabled: Boolean,
     val activeRoute: ActiveRoute,
     val connectedHost: String,
-    val fetchedAtMillis: Long = System.currentTimeMillis()
+    val fetchedAtMillis: Long = System.currentTimeMillis(),
+    val homeWideSafeDnsEnabled: Boolean = false
 )

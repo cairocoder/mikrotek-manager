@@ -49,21 +49,30 @@ class UsageHistoryStoreTest {
     )
 
     @Test
-    fun firstSeenRecordsBaselineAndDay1LiveBytes() {
+    fun firstSeenRecordsBaselineOnlyAndDoesNotCountLifetimeCounterAsToday() {
         val store = UsageHistoryStore(File(tempFolder.root, "usage.json"))
         val day1 = LocalDate.of(2026, 12, 20)
         val dev = makeDevice("192.168.88.10", "AA:BB:CC:DD:EE:01", "Living Room TV", 500_000_000L, 40_000_000L, "Samsung", DeviceType.TV)
 
         store.recordSnapshot(listOf(dev), todayDate = day1, nowMillis = 1000L)
 
+        // The queue counter is cumulative since the queue was created, so the first sighting
+        // only sets the baseline and is not booked as today's usage.
         val records = store.loadRange(day1, day1)
-        assertEquals(1, records.size)
-        assertEquals(500_000_000L, records[0].downloadBytes)
-        assertEquals(40_000_000L, records[0].uploadBytes)
+        assertTrue(records.isEmpty())
+
+        store.recordSnapshot(
+            listOf(makeDevice("192.168.88.10", "AA:BB:CC:DD:EE:01", "Living Room TV", 520_000_000L, 41_000_000L, "Samsung", DeviceType.TV)),
+            todayDate = day1,
+            nowMillis = 2000L
+        )
+        val after = store.loadRange(day1, day1).single()
+        assertEquals(20_000_000L, after.downloadBytes)
+        assertEquals(1_000_000L, after.uploadBytes)
 
         val baselines = store.loadBaselines()
-        assertEquals(500_000_000L, baselines["AA:BB:CC:DD:EE:01"]?.lastQueueDownload)
-        assertEquals(40_000_000L, baselines["AA:BB:CC:DD:EE:01"]?.lastQueueUpload)
+        assertEquals(520_000_000L, baselines["AA:BB:CC:DD:EE:01"]?.lastQueueDownload)
+        assertEquals(41_000_000L, baselines["AA:BB:CC:DD:EE:01"]?.lastQueueUpload)
     }
 
     @Test
@@ -76,8 +85,8 @@ class UsageHistoryStoreTest {
         store.recordSnapshot(listOf(makeDevice("192.168.88.10", "AA:BB:CC:DD:EE:01", "Phone A", 2500L, 500L)), todayDate = day1, nowMillis = 3000L)
 
         val rec = store.loadRange(day1, day1).single()
-        assertEquals(2500L, rec.downloadBytes)
-        assertEquals(500L, rec.uploadBytes)
+        assertEquals(1500L, rec.downloadBytes)
+        assertEquals(300L, rec.uploadBytes)
     }
 
     @Test
@@ -93,8 +102,8 @@ class UsageHistoryStoreTest {
         store.recordSnapshot(listOf(makeDevice("192.168.88.10", "AA:BB:CC:DD:EE:01", "Laptop", 1200L, 250L)), todayDate = day1, nowMillis = 3000L)
 
         val rec = store.loadRange(day1, day1).single()
-        assertEquals(5000L + 700L + 500L, rec.downloadBytes)
-        assertEquals(1000L + 150L + 100L, rec.uploadBytes)
+        assertEquals(700L + 500L, rec.downloadBytes)
+        assertEquals(150L + 100L, rec.uploadBytes)
     }
 
     @Test
@@ -138,27 +147,37 @@ class UsageHistoryStoreTest {
         assertEquals("192.168.88.10", parsed[0].ip)
         assertEquals(800000L, parsed[0].downloadBytes)
 
+        // Router DB lines are cumulative queue counters. .10 went down from 800k to 300k (reset),
+        // so 2026-12-20 usage is the counter after reset = 300k. .25 has only one snapshot, a baseline.
+        val deltas = UsageHistoryStore.cumulativeSnapshotsToDailyDeltas(parsed).associateBy { it.ip + "@" + it.date }
+        assertEquals(0L, deltas["192.168.88.10@2026-12-19"]!!.deltaDown)
+        assertEquals(300000L, deltas["192.168.88.10@2026-12-20"]!!.deltaDown)
+        assertEquals(90000L, deltas["192.168.88.10@2026-12-20"]!!.deltaUp)
+        assertEquals(0L, deltas["192.168.88.25@2026-12-20"]!!.deltaDown)
+
         val store = UsageHistoryStore(File(tempFolder.root, "usage.json"))
         val day20 = LocalDate.of(2026, 12, 20)
         val dev10 = makeDevice("192.168.88.10", "AA:BB:CC:DD:EE:10", "Work Laptop", 600000L, 50000L)
         store.recordSnapshot(listOf(dev10), todayDate = day20)
+        // Local ledger then sees real traffic today.
+        store.recordSnapshot(
+            listOf(makeDevice("192.168.88.10", "AA:BB:CC:DD:EE:10", "Work Laptop", 900000L, 100000L)),
+            todayDate = day20
+        )
 
-        // Merge router records: for day20 dev10 local down=600k > router down=300k, local up=50k < router up=90k -> max(local, router)
-        val merged = store.mergeRouterRecords(
+        store.mergeRouterRecords(
             records = parsed,
             devicesByIp = mapOf("192.168.88.10" to dev10),
             todayDate = day20
         )
-        assertTrue(merged >= 3)
 
         val day20Records = store.loadRange(day20, day20).associateBy { it.mac }
         val d10 = day20Records["AA:BB:CC:DD:EE:10"]!!
-        assertEquals(600000L, d10.downloadBytes) // kept local higher
-        assertEquals(90000L, d10.uploadBytes)    // took router higher, NO double-counting!
+        // Today: local delta 300k down / 50k up is kept (fresher than the hourly router snapshot).
+        assertEquals(300000L, d10.downloadBytes)
+        assertEquals(50000L, d10.uploadBytes)
 
-        // Unknown IP falls back to IP:192.168.88.25
-        val d25 = day20Records["IP:192.168.88.25"]!!
-        assertEquals(950000L, d25.downloadBytes)
-        assertEquals(210000L, d25.uploadBytes)
+        // Unknown IP with a single cumulative snapshot is only a baseline, not a day's usage.
+        assertEquals(null, day20Records["IP:192.168.88.25"])
     }
 }

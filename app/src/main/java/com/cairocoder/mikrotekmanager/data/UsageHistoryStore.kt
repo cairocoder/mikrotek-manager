@@ -73,8 +73,11 @@ class UsageHistoryStore(private val storageFile: File) {
             val deltaDown: Long
             val deltaUp: Long
             if (prev == null) {
-                deltaDown = curDown
-                deltaUp = curUp
+                // First time this device is seen: the queue counter is cumulative since the
+                // queue was created (or last reset), so it is NOT today's usage.
+                // Only establish the baseline; deltas are counted from here on.
+                deltaDown = 0L
+                deltaUp = 0L
             } else {
                 deltaDown = if (curDown >= prev.lastQueueDownload) curDown - prev.lastQueueDownload else curDown
                 deltaUp = if (curUp >= prev.lastQueueUpload) curUp - prev.lastQueueUpload else curUp
@@ -133,6 +136,17 @@ class UsageHistoryStore(private val storageFile: File) {
         changed || pruned
     }
 
+    /**
+     * Merges the router-side usage DB into the local ledger.
+     *
+     * The router collector (`mikrotek_usage_collector`) writes, for every day, the CURRENT value of
+     * each Simple Queue byte counter. Those counters are cumulative (since the queue was created or
+     * last reset), not that day's usage. Summing them over a multi-day range therefore counts the
+     * running total once per day and inflates the result many times over.
+     *
+     * This converts consecutive cumulative snapshots into per-day deltas before merging, and repairs
+     * ledger days that an earlier app version already overwrote with the cumulative value.
+     */
     fun mergeRouterRecords(
         records: List<RouterUsageRecord>,
         devicesByIp: Map<String, NetworkDevice> = emptyMap(),
@@ -141,23 +155,30 @@ class UsageHistoryStore(private val storageFile: File) {
         if (records.isEmpty()) return 0
         val state = readStateLocked()
         var mergedCount = 0
+        val todayKey = todayDate.format(DATE_FMT)
 
-        for (rec in records) {
-            val parsedDate = runCatching { LocalDate.parse(rec.date, DATE_FMT) }.getOrNull() ?: continue
-            val cleanIp = rec.ip.substringBefore("/").trim()
-            if (cleanIp.isBlank()) continue
-            val down = rec.downloadBytes.coerceAtLeast(0L)
-            val up = rec.uploadBytes.coerceAtLeast(0L)
-            if (down == 0L && up == 0L) continue
-
+        for (sample in cumulativeSnapshotsToDailyDeltas(records)) {
+            val cleanIp = sample.ip
             val matchedDevice = devicesByIp[cleanIp]
             val key = deviceKey(matchedDevice?.macAddress.orEmpty(), cleanIp)
-            val dateKey = parsedDate.format(DATE_FMT)
+            val dateKey = sample.date
             val dayMap = state.days.getOrPut(dateKey) { LinkedHashMap() }
             val existing = dayMap[key]
 
-            val mergedDown = maxOf(existing?.downloadBytes ?: 0L, down)
-            val mergedUp = maxOf(existing?.uploadBytes ?: 0L, up)
+            val mergedDown = reconcileDirection(
+                existing = existing?.downloadBytes ?: 0L,
+                delta = sample.deltaDown,
+                cumulative = sample.cumulativeDown,
+                previousCumulative = sample.previousCumulativeDown,
+                isToday = dateKey == todayKey
+            )
+            val mergedUp = reconcileDirection(
+                existing = existing?.uploadBytes ?: 0L,
+                delta = sample.deltaUp,
+                cumulative = sample.cumulativeUp,
+                previousCumulative = sample.previousCumulativeUp,
+                isToday = dateKey == todayKey
+            )
 
             val next = DailyDeviceUsage(
                 date = dateKey,
@@ -170,6 +191,10 @@ class UsageHistoryStore(private val storageFile: File) {
                 deviceType = matchedDevice?.deviceType?.takeIf { it != DeviceType.OTHER } ?: (existing?.deviceType ?: DeviceType.OTHER)
             )
             if (next != existing) {
+                if (next.downloadBytes == 0L && next.uploadBytes == 0L && existing == null) {
+                    state.days[dateKey]?.let { if (it.isEmpty()) state.days.remove(dateKey) }
+                    continue
+                }
                 dayMap[key] = next
                 mergedCount++
             }
@@ -181,6 +206,60 @@ class UsageHistoryStore(private val storageFile: File) {
         }
         mergedCount
     }
+
+    /**
+     * Combines one direction of a stored ledger day with the router-derived daily delta.
+     *
+     * - A stored value that looks like the cumulative counter (written by older versions through
+     *   max(local, cumulative)) is replaced by the daily delta.
+     * - Otherwise the stored value is a genuine delta ledger value. For past days the router delta
+     *   covers the whole day (the phone may have been offline), so the larger value wins.
+     *   For today the local ledger is the freshest source (the router snapshot can be up to an hour
+     *   old), so the stored value is kept when present.
+     */
+    private fun reconcileDirection(
+        existing: Long,
+        delta: Long,
+        cumulative: Long,
+        previousCumulative: Long?,
+        isToday: Boolean
+    ): Long {
+        if (existing <= 0L) return delta
+        val polluted = looksCumulative(existing, cumulative, previousCumulative, delta)
+        if (polluted) return delta
+        if (isToday) return existing
+        return maxOf(existing, delta)
+    }
+
+    private fun looksCumulative(
+        existing: Long,
+        cumulative: Long,
+        previousCumulative: Long?,
+        delta: Long
+    ): Boolean {
+        if (cumulative <= 0L) return false
+        // Older versions stored max(local, cumulative): equal to the snapshot, or above it when the
+        // local ledger itself had accumulated the lifetime counter on first sight.
+        if (existing >= cumulative) return existing > delta
+        // Snapshot taken earlier in the day than the last local write is unlikely to be lower, but a
+        // stored value sitting between the previous day's counter and today's counter is the
+        // cumulative counter sampled earlier.
+        if (previousCumulative != null && existing > delta && existing >= previousCumulative && previousCumulative > 0L) {
+            return true
+        }
+        return false
+    }
+
+    data class RouterDailyDelta(
+        val date: String,
+        val ip: String,
+        val deltaDown: Long,
+        val deltaUp: Long,
+        val cumulativeDown: Long,
+        val cumulativeUp: Long,
+        val previousCumulativeDown: Long?,
+        val previousCumulativeUp: Long?
+    )
 
     fun seedDemoHistoryIfEmpty(
         devices: List<NetworkDevice>,
@@ -368,6 +447,62 @@ class UsageHistoryStore(private val storageFile: File) {
             if (cleanMac.isNotBlank()) return cleanMac
             val cleanIp = ip.substringBefore("/").trim()
             return if (cleanIp.isNotBlank()) "IP:" + cleanIp else ""
+        }
+
+        /**
+         * Converts the router usage DB (one cumulative queue-counter snapshot per device per day)
+         * into per-day usage deltas.
+         *
+         * delta(day) = snapshot(day) - snapshot(previous recorded day) for the same IP.
+         * If the counter went down (router reboot, queue reset, or quota reset) the new counter
+         * value is the usage since the reset.
+         * The first snapshot of an IP has no earlier baseline, so it is only a baseline (delta 0):
+         * it contains everything the device used before the collector started.
+         */
+        fun cumulativeSnapshotsToDailyDeltas(records: List<RouterUsageRecord>): List<RouterDailyDelta> {
+            data class Snap(val date: LocalDate, val down: Long, val up: Long)
+            val byIp = LinkedHashMap<String, MutableMap<LocalDate, Snap>>()
+            for (rec in records) {
+                val date = runCatching { LocalDate.parse(rec.date, DATE_FMT) }.getOrNull() ?: continue
+                val ip = rec.ip.substringBefore("/").trim()
+                if (ip.isBlank()) continue
+                val down = rec.downloadBytes.coerceAtLeast(0L)
+                val up = rec.uploadBytes.coerceAtLeast(0L)
+                val days = byIp.getOrPut(ip) { LinkedHashMap() }
+                val prev = days[date]
+                // Duplicate lines for the same day: keep the highest snapshot (latest counter).
+                days[date] = Snap(date, maxOf(prev?.down ?: 0L, down), maxOf(prev?.up ?: 0L, up))
+            }
+            val out = mutableListOf<RouterDailyDelta>()
+            for ((ip, days) in byIp) {
+                var prev: Snap? = null
+                for (snap in days.values.sortedBy { it.date }) {
+                    val p = prev
+                    val dDown: Long
+                    val dUp: Long
+                    if (p == null) {
+                        dDown = 0L
+                        dUp = 0L
+                    } else {
+                        dDown = if (snap.down >= p.down) snap.down - p.down else snap.down
+                        dUp = if (snap.up >= p.up) snap.up - p.up else snap.up
+                    }
+                    out.add(
+                        RouterDailyDelta(
+                            date = snap.date.format(DATE_FMT),
+                            ip = ip,
+                            deltaDown = dDown,
+                            deltaUp = dUp,
+                            cumulativeDown = snap.down,
+                            cumulativeUp = snap.up,
+                            previousCumulativeDown = p?.down,
+                            previousCumulativeUp = p?.up
+                        )
+                    )
+                    prev = snap
+                }
+            }
+            return out
         }
 
         fun parseRouterUsageDb(raw: String?): List<RouterUsageRecord> {

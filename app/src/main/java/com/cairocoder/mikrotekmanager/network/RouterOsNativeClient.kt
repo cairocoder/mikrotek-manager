@@ -2,9 +2,11 @@ package com.cairocoder.mikrotekmanager.network
 
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
+import com.cairocoder.mikrotekmanager.model.DnsCacheEntry
 import com.cairocoder.mikrotekmanager.model.FirewallRule
 import com.cairocoder.mikrotekmanager.model.NatRule
 import com.cairocoder.mikrotekmanager.model.NeighborEntry
+import com.cairocoder.mikrotekmanager.model.RouterHardwareIdentity
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
 import com.cairocoder.mikrotekmanager.util.Formatters
@@ -141,8 +143,9 @@ class RouterOsNativeClient(
                     dynamic = m["dynamic"] != "false",
                     lastSeen = m["last-seen"].orEmpty(),
                     disabled = m["disabled"] == "true",
-                    classId = m["class-id"].orEmpty(),
-                    clientId = m["client-id"].orEmpty()
+                    classId = m["class-id"].orEmpty().ifBlank { m["active-class-id"].orEmpty() },
+                    clientId = m["client-id"].orEmpty().ifBlank { m["active-client-id"].orEmpty() },
+                    server = m["server"].orEmpty()
                 )
             }
         }
@@ -205,7 +208,9 @@ class RouterOsNativeClient(
                     dstPort = m["dst-port"].orEmpty(),
                     tlsHost = m["tls-host"].orEmpty(),
                     connectionState = m["connection-state"].orEmpty(),
-                    srcAddressList = m["src-address-list"].orEmpty()
+                    srcAddressList = m["src-address-list"].orEmpty(),
+                    dstAddressList = m["dst-address-list"].orEmpty(),
+                    dynamic = m["dynamic"] == "true" || m["dynamic"] == "yes"
                 )
             }
         }
@@ -244,11 +249,40 @@ class RouterOsNativeClient(
         Unit
     }
 
+    override suspend fun setLeaseBlockAccess(leaseId: String, blockAccess: Boolean) = withContext(Dispatchers.IO) {
+        val flag = if (blockAccess) "yes" else "no"
+        withConnection { input, output ->
+            execute(input, output, listOf("/ip/dhcp-server/lease/set", "=.id=$leaseId", "=block-access=$flag"))
+        }
+        Unit
+    }
+
     override suspend fun addAddressListEntry(list: String, address: String, comment: String) = withContext(Dispatchers.IO) {
         withConnection { input, output ->
             execute(
                 input, output,
                 listOf("/ip/firewall/address-list/add", "=list=$list", "=address=$address", "=comment=$comment")
+            )
+        }
+        Unit
+    }
+
+    override suspend fun addAddressListEntryWithTimeout(
+        list: String,
+        address: String,
+        comment: String,
+        timeout: String
+    ) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(
+                input, output,
+                listOf(
+                    "/ip/firewall/address-list/add",
+                    "=list=$list",
+                    "=address=$address",
+                    "=comment=$comment",
+                    "=timeout=$timeout"
+                )
             )
         }
         Unit
@@ -377,20 +411,20 @@ class RouterOsNativeClient(
         action: String,
         srcMacAddress: String,
         time: String,
-        comment: String
+        comment: String,
+        placeBeforeId: String?
     ) = withContext(Dispatchers.IO) {
         withConnection { input, output ->
-            execute(
-                input, output,
-                listOf(
-                    "/ip/firewall/filter/add",
-                    "=chain=$chain",
-                    "=action=$action",
-                    "=src-mac-address=$srcMacAddress",
-                    "=time=$time",
-                    "=comment=$comment"
-                )
+            val cmd = mutableListOf(
+                "/ip/firewall/filter/add",
+                "=chain=$chain",
+                "=action=$action",
+                "=src-mac-address=$srcMacAddress",
+                "=time=$time",
+                "=comment=$comment"
             )
+            if (!placeBeforeId.isNullOrBlank()) cmd.add("=place-before=$placeBeforeId")
+            execute(input, output, cmd)
         }
         Unit
     }
@@ -400,6 +434,218 @@ class RouterOsNativeClient(
             execute(input, output, listOf("/ip/firewall/filter/remove", "=.id=$ruleId"))
         }
         Unit
+    }
+
+    override suspend fun getFirewallRawRules(): List<FirewallRule> = withContext(Dispatchers.IO) {
+        runCatching {
+            withConnection { input, output ->
+                execute(input, output, listOf("/ip/firewall/raw/print")).map { row ->
+                    FirewallRule(
+                        id = row[".id"].orEmpty(),
+                        chain = row["chain"].orEmpty(),
+                        action = row["action"].orEmpty(),
+                        comment = row["comment"].orEmpty(),
+                        disabled = row["disabled"] == "true" || row["disabled"] == "yes",
+                        srcAddress = row["src-address"].orEmpty(),
+                        srcAddressList = row["src-address-list"].orEmpty(),
+                        dstAddressList = row["dst-address-list"].orEmpty(),
+                        protocol = row["protocol"].orEmpty(),
+                        dstPort = row["dst-port"].orEmpty(),
+                        tlsHost = row["tls-host"].orEmpty(),
+                        connectionState = row["connection-state"].orEmpty(),
+                        dynamic = row["dynamic"] == "true" || row["dynamic"] == "yes"
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    override suspend fun addFirewallRawDropAddressListRule(
+        chain: String,
+        listField: String,
+        listName: String,
+        comment: String,
+        placeBeforeId: String?
+    ) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            val baseCmd = listOf(
+                "/ip/firewall/raw/add",
+                "=chain=$chain",
+                "=action=drop",
+                "=$listField=$listName",
+                "=comment=$comment"
+            )
+            if (!placeBeforeId.isNullOrBlank()) {
+                val placed = runCatching { execute(input, output, baseCmd + "=place-before=$placeBeforeId") }
+                if (placed.isFailure) execute(input, output, baseCmd)
+            } else {
+                execute(input, output, baseCmd)
+            }
+        }
+        Unit
+    }
+
+    override suspend fun removeFirewallRawRule(ruleId: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/ip/firewall/raw/remove", "=.id=$ruleId"))
+        }
+        Unit
+    }
+
+    override suspend fun addFirewallRawDropMacRule(
+        chain: String,
+        srcMacAddress: String,
+        comment: String,
+        placeBeforeId: String?
+    ) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            val baseCmd = listOf(
+                "/ip/firewall/raw/add",
+                "=chain=$chain",
+                "=action=drop",
+                "=src-mac-address=${srcMacAddress.trim().uppercase()}",
+                "=comment=$comment"
+            )
+            if (!placeBeforeId.isNullOrBlank()) {
+                val placed = runCatching { execute(input, output, baseCmd + "=place-before=$placeBeforeId") }
+                if (placed.isFailure) execute(input, output, baseCmd)
+            } else {
+                execute(input, output, baseCmd)
+            }
+        }
+        Unit
+    }
+
+    override suspend fun getIpv6FirewallRawRules(): List<FirewallRule> = withContext(Dispatchers.IO) {
+        runCatching {
+            withConnection { input, output ->
+                execute(input, output, listOf("/ipv6/firewall/raw/print")).map { row ->
+                    FirewallRule(
+                        id = row[".id"].orEmpty(),
+                        chain = row["chain"].orEmpty(),
+                        action = row["action"].orEmpty(),
+                        comment = row["comment"].orEmpty(),
+                        disabled = row["disabled"] == "true" || row["disabled"] == "yes",
+                        srcMacAddress = row["src-mac-address"].orEmpty().uppercase(),
+                        dynamic = row["dynamic"] == "true" || row["dynamic"] == "yes"
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    override suspend fun addIpv6FirewallRawDropMacRule(
+        chain: String,
+        srcMacAddress: String,
+        comment: String,
+        placeBeforeId: String?
+    ) = withContext(Dispatchers.IO) {
+        runCatching {
+            withConnection { input, output ->
+                val baseCmd = listOf(
+                    "/ipv6/firewall/raw/add",
+                    "=chain=$chain",
+                    "=action=drop",
+                    "=src-mac-address=${srcMacAddress.trim().uppercase()}",
+                    "=comment=$comment"
+                )
+                if (!placeBeforeId.isNullOrBlank()) {
+                    val placed = runCatching { execute(input, output, baseCmd + "=place-before=$placeBeforeId") }
+                    if (placed.isFailure) execute(input, output, baseCmd)
+                } else {
+                    execute(input, output, baseCmd)
+                }
+            }
+        }
+        Unit
+    }
+
+    override suspend fun removeIpv6FirewallRawRule(ruleId: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            withConnection { input, output ->
+                execute(input, output, listOf("/ipv6/firewall/raw/remove", "=.id=$ruleId"))
+            }
+        }
+        Unit
+    }
+
+    override suspend fun addFirewallFilterDropAddressListRule(
+        listField: String,
+        listName: String,
+        comment: String,
+        placeBeforeId: String?
+    ) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            val baseCmd = listOf(
+                "/ip/firewall/filter/add",
+                "=chain=forward",
+                "=action=drop",
+                "=$listField=$listName",
+                "=comment=$comment"
+            )
+            if (!placeBeforeId.isNullOrBlank()) {
+                val placed = runCatching { execute(input, output, baseCmd + "=place-before=$placeBeforeId") }
+                if (placed.isFailure) execute(input, output, baseCmd)
+            } else {
+                execute(input, output, baseCmd)
+            }
+        }
+        Unit
+    }
+
+    override suspend fun removeFirewallConnectionsForIp(ip: String): Int = withContext(Dispatchers.IO) {
+        removeNativeConnections("/ip/firewall/connection", ip)
+    }
+
+    override suspend fun removeIpv6FirewallConnectionsForIp(ip: String): Int = withContext(Dispatchers.IO) {
+        removeNativeConnections("/ipv6/firewall/connection", ip)
+    }
+
+    private fun removeNativeConnections(basePath: String, ip: String): Int {
+        val target = ip.trim()
+        if (target.isBlank()) return 0
+        val prefix = "$target:"
+        val bracketPrefix = "[$target]:"
+        return runCatching {
+            withConnection { input, output ->
+                val rows = runCatching {
+                    execute(
+                        input, output,
+                        listOf("$basePath/print", "=.proplist=.id,src-address,dst-address,reply-src-address,reply-dst-address")
+                    )
+                }.recoverCatching {
+                    execute(input, output, listOf("$basePath/print"))
+                }.getOrDefault(emptyList())
+
+                val matchingIds = rows.mapNotNull { row ->
+                    val id = row[".id"].orEmpty().trim()
+                    if (id.isBlank()) return@mapNotNull null
+                    val fields = listOf(
+                        row["src-address"].orEmpty(),
+                        row["dst-address"].orEmpty(),
+                        row["reply-src-address"].orEmpty(),
+                        row["reply-dst-address"].orEmpty()
+                    )
+                    if (fields.any { it == target || it.startsWith(prefix) || it.startsWith(bracketPrefix) }) id else null
+                }
+                var removed = 0
+                for (chunk in matchingIds.chunked(40)) {
+                    val batchOk = runCatching {
+                        execute(input, output, listOf("$basePath/remove", "=numbers=${chunk.joinToString(",")}"))
+                    }.isSuccess
+                    if (batchOk) {
+                        removed += chunk.size
+                    } else {
+                        for (id in chunk) {
+                            if (runCatching { execute(input, output, listOf("$basePath/remove", "=.id=$id")) }.isSuccess) {
+                                removed++
+                            }
+                        }
+                    }
+                }
+                removed
+            }
+        }.getOrDefault(0)
     }
 
     override suspend fun addTlsAppBlockRule(
@@ -487,6 +733,33 @@ class RouterOsNativeClient(
         Unit
     }
 
+    override suspend fun addHomeWideSafeDnsNatRule(
+        srcSubnet: String,
+        protocol: String,
+        toAddress: String,
+        comment: String,
+        dstAddressNot: String
+    ) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(
+                input, output,
+                listOf(
+                    "/ip/firewall/nat/add",
+                    "=chain=dstnat",
+                    "=src-address=$srcSubnet",
+                    "=dst-address=$dstAddressNot",
+                    "=protocol=$protocol",
+                    "=dst-port=53",
+                    "=action=dst-nat",
+                    "=to-addresses=$toAddress",
+                    "=to-ports=53",
+                    "=comment=$comment"
+                )
+            )
+        }
+        Unit
+    }
+
     override suspend fun removeNatRule(ruleId: String) = withContext(Dispatchers.IO) {
         withConnection { input, output ->
             execute(input, output, listOf("/ip/firewall/nat/remove", "=.id=$ruleId"))
@@ -509,6 +782,109 @@ class RouterOsNativeClient(
             execute(input, output, cmd)
         }
         Unit
+    }
+
+    override suspend fun getTrafficFlowConfig(): Map<String, String> = withContext(Dispatchers.IO) {
+        runCatching {
+            withConnection { input, output ->
+                execute(input, output, listOf("/ip/traffic-flow/print")).firstOrNull() ?: emptyMap()
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    override suspend fun setTrafficFlowConfig(
+        enabled: Boolean,
+        interfaces: String,
+        activeTimeout: String,
+        inactiveTimeout: String,
+        cacheEntries: String
+    ) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(
+                input, output,
+                listOf(
+                    "/ip/traffic-flow/set",
+                    "=enabled=" + if (enabled) "yes" else "no",
+                    "=interfaces=$interfaces",
+                    "=active-flow-timeout=$activeTimeout",
+                    "=inactive-flow-timeout=$inactiveTimeout",
+                    "=cache-entries=$cacheEntries"
+                )
+            )
+        }
+        Unit
+    }
+
+    override suspend fun getTrafficFlowTargets(): List<Map<String, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            withConnection { input, output ->
+                execute(input, output, listOf("/ip/traffic-flow/target/print"))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    override suspend fun addTrafficFlowTarget(dstAddress: String, port: Int, version: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(
+                input, output,
+                listOf(
+                    "/ip/traffic-flow/target/add",
+                    "=dst-address=$dstAddress",
+                    "=port=$port",
+                    "=version=$version",
+                    "=disabled=no"
+                )
+            )
+        }
+        Unit
+    }
+
+    override suspend fun updateTrafficFlowTarget(
+        targetId: String,
+        dstAddress: String,
+        port: Int,
+        version: String,
+        disabled: Boolean
+    ) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(
+                input, output,
+                listOf(
+                    "/ip/traffic-flow/target/set",
+                    "=.id=$targetId",
+                    "=dst-address=$dstAddress",
+                    "=port=$port",
+                    "=version=$version",
+                    "=disabled=" + if (disabled) "yes" else "no"
+                )
+            )
+        }
+        Unit
+    }
+
+    override suspend fun removeTrafficFlowTarget(targetId: String) = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            execute(input, output, listOf("/ip/traffic-flow/target/remove", "=.id=$targetId"))
+        }
+        Unit
+    }
+
+    override suspend fun getDnsCacheEntries(): List<DnsCacheEntry> = withContext(Dispatchers.IO) {
+        runCatching {
+            withConnection { input, output ->
+                val seen = LinkedHashMap<String, String>()
+                for (row in execute(input, output, listOf("/ip/dns/cache/print"))) {
+                    val type = row["type"].orEmpty().uppercase()
+                    if (type.isNotBlank() && type != "A") continue
+                    val name = row["name"].orEmpty().trim().lowercase()
+                    val ip = (row["data"] ?: row["address"]).orEmpty().trim()
+                    if (name.isNotBlank() && ip.matches(Regex("""^\d+\.\d+\.\d+\.\d+$"""))) {
+                        seen[ip] = name
+                    }
+                }
+                seen.entries.map { DnsCacheEntry(domain = it.value, ip = it.key) }
+            }
+        }.getOrDefault(emptyList())
     }
 
     override suspend fun getRouterHealth(): Pair<Int?, String> = withContext(Dispatchers.IO) {
@@ -545,4 +921,23 @@ class RouterOsNativeClient(
         }
         Unit
     }
+
+    override suspend fun getRouterHardwareIdentity(): RouterHardwareIdentity = withContext(Dispatchers.IO) {
+        withConnection { input, output ->
+            fun rows(cmd: String): List<Map<String, String>> =
+                runCatching { execute(input, output, listOf(cmd)) }.getOrDefault(emptyList())
+            val serial = rows("/system/routerboard/print").firstOrNull()?.get("serial-number").orEmpty().trim()
+            val identity = rows("/system/identity/print").firstOrNull()?.get("name").orEmpty().trim()
+            val publicAddr = rows("/ip/cloud/print").firstOrNull()?.get("public-address").orEmpty().trim()
+            val ifaces = rows("/interface/print")
+            fun macOf(m: Map<String, String>) = m["mac-address"].orEmpty().trim().uppercase()
+            val mac = ifaces.firstOrNull { it["name"] == "bridge" && macOf(it).isNotBlank() }?.let(::macOf)
+                ?: ifaces.firstOrNull { it["default-name"] == "ether1" && macOf(it).isNotBlank() }?.let(::macOf)
+                ?: ifaces.firstOrNull { it["type"] == "ether" && macOf(it).isNotBlank() }?.let(::macOf)
+                ?: ifaces.firstOrNull { macOf(it).isNotBlank() && !macOf(it).startsWith("00:00:00") }?.let(::macOf)
+                ?: ""
+            RouterHardwareIdentity(serial, mac, identity, publicAddr)
+        }
+    }
+
 }

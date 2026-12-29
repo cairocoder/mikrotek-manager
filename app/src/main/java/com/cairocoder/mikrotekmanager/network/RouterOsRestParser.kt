@@ -49,8 +49,9 @@ object RouterOsRestParser {
                     dynamic = parseBool(o, "dynamic", true),
                     lastSeen = o.optString("last-seen", ""),
                     disabled = parseBool(o, "disabled", false),
-                    classId = o.optString("class-id", ""),
-                    clientId = o.optString("client-id", "")
+                    classId = o.optString("class-id", "").ifBlank { o.optString("active-class-id", "") },
+                    clientId = o.optString("client-id", "").ifBlank { o.optString("active-client-id", "") },
+                    server = o.optString("server", "")
                 )
             )
         }
@@ -125,7 +126,9 @@ object RouterOsRestParser {
                     dstPort = o.optString("dst-port", ""),
                     tlsHost = o.optString("tls-host", ""),
                     connectionState = o.optString("connection-state", ""),
-                    srcAddressList = o.optString("src-address-list", "")
+                    srcAddressList = o.optString("src-address-list", ""),
+                    dstAddressList = o.optString("dst-address-list", ""),
+                    dynamic = parseBool(o, "dynamic", false)
                 )
             )
         }

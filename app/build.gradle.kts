@@ -1,3 +1,4 @@
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,10 +13,12 @@ android {
         applicationId = "com.cairocoder.mikrotekmanager"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.9.0"
+        versionCode = 22
+        versionName = "2.0.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "DEFAULT_CLOUD_URL", "\"https://mikroguard.cairocoder.com\"")
+
         vectorDrawables {
             useSupportLibrary = true
         }

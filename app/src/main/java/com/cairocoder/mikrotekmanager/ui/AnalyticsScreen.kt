@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BarChart
@@ -81,6 +83,9 @@ import com.cairocoder.mikrotekmanager.data.DailyUsagePoint
 import com.cairocoder.mikrotekmanager.data.CategoryUsageSummary
 import com.cairocoder.mikrotekmanager.data.DeviceAnalyticsRow
 import com.cairocoder.mikrotekmanager.data.UsageHistoryStore
+import com.cairocoder.mikrotekmanager.model.DeepAnalyticsFormatter
+import com.cairocoder.mikrotekmanager.model.DeepDeviceSummary
+import com.cairocoder.mikrotekmanager.util.AppLanguage
 import com.cairocoder.mikrotekmanager.util.Formatters
 import com.cairocoder.mikrotekmanager.util.LocalAppStrings
 import java.io.File
@@ -100,7 +105,15 @@ fun AnalyticsScreen(
     onSearchChange: (String) -> Unit,
     onSyncRouter: () -> Unit,
     onEnableRouterCollector: () -> Unit,
-    onExportCsvFile: () -> File?
+    onExportCsvFile: () -> File?,
+    onToggleTrafficFlow: (Boolean) -> Unit = {},
+    onRefreshDeepAnalytics: () -> Unit = {},
+    onOpenDeepDrillDown: (DeviceAnalyticsRow) -> Unit = {},
+    onDrillIntoCategory: (String) -> Unit = {},
+    onDrillIntoApp: (String) -> Unit = {},
+    onDrillBack: () -> Unit = {},
+    onCloseDeepDrillDown: () -> Unit = {},
+    onRetryDeepDrillDown: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -115,13 +128,27 @@ fun AnalyticsScreen(
         if (state.routerCollectorEnabled == null) {
             onSyncRouter()
         }
+        onRefreshDeepAnalytics()
     }
 
     LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Date Range Filter Card (From Date -> To Date + Quick Presets)
+        // v2.0.2: Deep Analytics status + one-tap Traffic Flow enable (zero-config, auto-registered)
+        item {
+            DeepAnalyticsStatusCard(
+                language = state.language,
+                trafficFlowStatus = state.trafficFlowStatus,
+                collectorStatus = state.collectorStatus,
+                isConfiguring = state.isConfiguringTrafficFlow,
+                onToggleTrafficFlow = onToggleTrafficFlow,
+                onRefreshStatus = onRefreshDeepAnalytics
+            )
+        }
+
         item {
             DateRangeFilterCard(
                 fromDate = state.analyticsFromDate,
@@ -248,9 +275,16 @@ fun AnalyticsScreen(
             }
         } else {
             items(report.devices, key = { it.mac }) { row ->
+                val deepSummary = state.deepDevicesByMac[row.mac.uppercase()]
+                    ?: state.deepDevicesByIp[row.ip]
                 DeviceAnalyticsCard(
                     row = row,
-                    onClick = { selectedDeviceRow = row }
+                    deepSummary = deepSummary,
+                    isAr = state.language == AppLanguage.AR,
+                    onClick = {
+                        selectedDeviceRow = row
+                        onOpenDeepDrillDown(row)
+                    }
                 )
             }
         }
@@ -336,13 +370,24 @@ fun AnalyticsScreen(
         }
     }
 
-    // Device Usage Detail Bottom Sheet
-    selectedDeviceRow?.let { row ->
-        DeviceAnalyticsDetailSheet(
-            row = row,
+    // 4-Level Interactive Deep Traffic Drill-Down Bottom Sheet
+    if (state.deepDrillDown.isOpen) {
+        DeepAnalyticsDrillDownSheet(
+            language = state.language,
+            drillState = state.deepDrillDown,
+            localRow = selectedDeviceRow,
             fromDate = report.fromDate,
             toDate = report.toDate,
-            onDismiss = { selectedDeviceRow = null }
+            trafficFlowActive = state.trafficFlowStatus?.isFullyActive == true,
+            onBack = onDrillBack,
+            onDismiss = {
+                selectedDeviceRow = null
+                onCloseDeepDrillDown()
+            },
+            onSelectCategory = onDrillIntoCategory,
+            onSelectApp = onDrillIntoApp,
+            onEnableTrafficFlow = { onToggleTrafficFlow(true) },
+            onRetry = onRetryDeepDrillDown
         )
     }
 }
@@ -742,6 +787,8 @@ private fun DailyUsageChartCard(
 @Composable
 private fun DeviceAnalyticsCard(
     row: DeviceAnalyticsRow,
+    deepSummary: DeepDeviceSummary? = null,
+    isAr: Boolean = true,
     onClick: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -794,17 +841,45 @@ private fun DeviceAnalyticsCard(
                     }
                 }
 
-                Column(horizontalAlignment = Alignment.End) {
-                    LtrText(
-                        text = Formatters.formatBytes(row.totalBytes),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        LtrText(
+                            text = Formatters.formatBytes(row.totalBytes),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        LtrText(
+                            text = String.format(Locale.US, "%.1f%%", row.sharePercent),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SkyBlue,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
-                    LtrText(
-                        text = String.format(Locale.US, "%.1f%%", row.sharePercent),
+                }
+            }
+
+            if (deepSummary != null && deepSummary.topApp.isNotBlank()) {
+                val catLabel = DeepAnalyticsFormatter.categoryLabel(deepSummary.topCategory, isAr)
+                val durLabel = DeepAnalyticsFormatter.formatDuration(deepSummary.durationSec, isAr)
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = WarmGold.copy(alpha = 0.12f)
+                ) {
+                    Text(
+                        text = "▶ ${deepSummary.topApp} • $catLabel • $durLabel",
                         style = MaterialTheme.typography.labelSmall,
-                        color = SkyBlue,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Medium,
+                        color = WarmGold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
             }

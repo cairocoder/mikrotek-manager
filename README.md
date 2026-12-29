@@ -1,12 +1,24 @@
-# MikroGuard — v1.9.0
+# MikroGuard — v1.9.2
 
 > **MikroGuard** is the new name of *Mikrotek Manager* (same app, same package `com.cairocoder.mikrotekmanager`).
 
 A modern, bilingual (**Arabic RTL / English LTR**) Android app for managing your home **MikroTik RouterOS 7** network — device approval/blocking, live speed & data quotas, parental controls, real-time new-device alerts, and a **built-in native OpenVPN 3 (`libovpn3.so`) client** for 1-tap remote management over 4G/5G.
 
-**Latest Release:** [v1.9.0 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
+**Latest Release:** [v1.9.2 APK](https://github.com/cairocoder/mikrotek-manager/releases/latest) · [English Guide](docs/GUIDE-EN.md) · [الدليل العربي](docs/GUIDE-AR.md)
 
 ---
+
+## What's New in v1.9.2
+
+- **Unified Luxury Switches on Every Screen:** All 12 switches (VPN status bar, Home 🔞 +18 Home-Wide, Device Details +18 Safe DNS, Group editor +18, Settings default block / new-device notifications / Demo mode / HTTPS-TLS, VPN settings VPN + auto-connect, QR include passwords, diagnostics default block) now use one `MikroGuardSwitch` component. **OFF** is a clean warm sand track (`#EDE8DC`) with a fine Deep Navy border and a solid navy-slate thumb (`#4A5D7A`) instead of the washed-out Material gray with a white thumb; **ON** is Deep Navy (`#12274A`) with a white thumb in light mode, and Warm Gold (`#C89B3C`) with a Deep Navy thumb in dark mode. VPN ON stays MintSafe (Warm Gold while connecting). The VPN OFF status dot now uses Deep Navy / Warm Gold tones.
+
+## What's New in v1.9.1
+
+- **Rich Pending Request Cards + Tap for Full Details:** Pending request cards now show the device-type icon, best-known title, exact model or suggested name, discovery source (or an **OUI Only** hint when only the MAC vendor is known), plus IP, MAC, DHCP hostname, vendor, DHCP Class ID, DHCP server and Private-MAC badge. Tapping a pending card opens the full **Device Details** sheet (identity, discovery source, DHCP fields, last seen) with **Allow / Block** actions and a **Scan Device Model** button. A **Smart Scan / فحص الموديلات** button is available right on the Pending tab.
+- **Deeper Discovery for New & Samsung Devices:** LAN discovery now holds an Android **MulticastLock** (with CHANGE_WIFI_MULTICAST_STATE) so multicast mDNS/SSDP replies are actually received, probes pending devices first, runs immediately when a brand-new pending request appears (bypassing the 5-minute throttle), also works over the remote VPN route via targeted unicast probes, adds per-IP **unicast SSDP** and **Samsung SmartView** (port 8001 /api/v2/) probes, parses DHCP server and active class/client IDs, and decodes short Samsung hostnames (A56, S24-Ultra, Tab-S9, Z-Fold6).
+- **Bigger Device Type Badge + Per-Device "Check Type":** Every card on Approved, Pending and Blocked (and the details sheet) shows a large bold device-type pill, plus a **فحص النوع / Check Type** button that probes that one device (LAN + online model/OUI lookup), saves what it finds, and reports the result.
+- **Cleaner Top Bar & Home Shortcuts:** VPN Logs moved from the VPN status bar into **Settings → Advanced Settings** as **سجل الأحداث / App Logs**; the duplicate VPN shortcut under the Home hero card is replaced by **فحص الموديلات / Smart Scan**.
+- **Adult & Pornography (+18) as a first-class blocker category + Home-Wide toggle:** The App & Content Blocker in Device Details now lists **🔞 Adult & Pornography (+18)** alongside Social Media / Streaming / Gaming / Chat, wired to Safe DNS (Cloudflare Family 1.1.1.3 + DoT 853 drop) and kept in sync with the device's +18 switch; the group editor uses the same label. A 1-tap **🔞 Block +18 Home-Wide** card on Home enables/disables +18 protection for every approved device and shows "Active on X of Y devices".
 
 ## What's New in v1.9.0
 

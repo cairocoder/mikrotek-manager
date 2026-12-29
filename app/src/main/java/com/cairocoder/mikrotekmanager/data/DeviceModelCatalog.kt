@@ -396,6 +396,10 @@ object DeviceModelCatalog {
             .trim()
         val low = normalized.lowercase(Locale.US)
 
+        // Samsung short marketing hostnames without the "Galaxy" word:
+        // "A56", "A56-5G", "S24-Ultra", "Tab-S9", "Tab S9+", "Z-Fold6", "Z Flip5"
+        decodeSamsungShortHostname(low)?.let { return it }
+
         // Samsung Galaxy Tab / Galaxy Phone / Samsung TV
         if (low.contains("galaxy tab")) {
             val title = titleCaseKeepingNumbers(normalized)
@@ -532,6 +536,38 @@ object DeviceModelCatalog {
         }
 
         return null
+    }
+
+    private val SAMSUNG_SHORT_REGEX = Regex(
+        """^(?:samsung\s+)?(?:(tab)\s*([as]\s*\d{1,2})(\s*(?:\+|plus|ultra|fe|lite))?|(z)\s*(fold|flip)\s*(\d)|([asm])\s*(\d{2})(\s*(?:ultra|plus|\+|fe|5g))*)$"""
+    )
+
+    fun decodeSamsungShortHostname(low: String): ModelMatch? {
+        val m = SAMSUNG_SHORT_REGEX.matchEntire(low.trim()) ?: return null
+        val g = m.groupValues
+        if (g[1].isNotBlank()) {
+            val series = g[2].replace(" ", "").uppercase(Locale.US)
+            val suf = g[3].trim().lowercase(Locale.US)
+            val suffix = when (suf) {
+                "" -> ""
+                "+", "plus" -> "+"
+                else -> " " + when (suf) { "ultra" -> "Ultra"; "lite" -> "Lite"; else -> suf.uppercase(Locale.US) }
+            }
+            return ModelMatch("Samsung Galaxy Tab $series$suffix", "Samsung", DeviceType.TABLET, isExactModel = true)
+        }
+        if (g[4].isNotBlank()) {
+            val kind = g[5].replaceFirstChar { it.uppercase(Locale.US) }
+            return ModelMatch("Samsung Galaxy Z $kind" + g[6], "Samsung", DeviceType.PHONE, isExactModel = true)
+        }
+        val letter = g[7].uppercase(Locale.US)
+        val num = g[8]
+        val rest = low.trim().substringAfter(num, "").trim()
+        val parts = rest.split(Regex("""\s+""")).filter { it.isNotBlank() }.map { t ->
+            when (t) { "ultra" -> "Ultra"; "plus", "+" -> "+"; "fe" -> "FE"; "5g" -> "5G"; else -> t }
+        }
+        var name = "Samsung Galaxy $letter$num"
+        for (part in parts) name += if (part == "+") "+" else " $part"
+        return ModelMatch(name, "Samsung", DeviceType.PHONE, isExactModel = true)
     }
 
     fun cleanNoise(raw: String): String {

@@ -2,18 +2,24 @@ package com.cairocoder.mikrotekmanager.data
 
 import com.cairocoder.mikrotekmanager.model.ActiveRoute
 import com.cairocoder.mikrotekmanager.model.DeviceType
+import com.cairocoder.mikrotekmanager.model.FirewallRule
+import com.cairocoder.mikrotekmanager.model.NatRule
 import com.cairocoder.mikrotekmanager.util.QuotaAndScheduleHelper
 import com.cairocoder.mikrotekmanager.util.TimestampFormatter
 import com.cairocoder.mikrotekmanager.model.ConnectionMode
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.RouterProtocol
+import com.cairocoder.mikrotekmanager.model.DnsCacheEntry
 import com.cairocoder.mikrotekmanager.model.RouterSettings
+import com.cairocoder.mikrotekmanager.model.RouterHardwareIdentity
+import com.cairocoder.mikrotekmanager.model.TrafficFlowStatus
 import com.cairocoder.mikrotekmanager.model.RouterSnapshot
 import com.cairocoder.mikrotekmanager.network.DemoMikroTikClient
 import com.cairocoder.mikrotekmanager.network.MikroTikClient
 import com.cairocoder.mikrotekmanager.network.RouterOsNativeClient
 import com.cairocoder.mikrotekmanager.network.RouterOsRestClient
+import kotlinx.coroutines.delay
 
 class MikroTikRepository(
     private val clientFactory: (RouterSettings, String, Long) -> MikroTikClient = ::defaultBuildClient
@@ -30,6 +36,10 @@ class MikroTikRepository(
     companion object {
         const val USAGE_COLLECTOR_SCHEDULER = "mikrotek_usage_collector"
         const val USAGE_DB_SCRIPT = "mikrotek_usage_db"
+        const val RAW_REJECTED_SRC_COMMENT = "mikroguard:raw:rejected:src"
+        const val RAW_REJECTED_DST_COMMENT = "mikroguard:raw:rejected:dst"
+        const val FILTER_REJECTED_SRC_COMMENT = "mikroguard:filter:rejected:src"
+        const val FILTER_REJECTED_DST_COMMENT = "mikroguard:filter:rejected:dst"
 
         fun buildRouterUsageCollectorScript(): String {
             val d = '$'
@@ -233,15 +243,125 @@ class MikroTikRepository(
         }
     }
 
+    private fun logWarn(msg: String, err: Throwable? = null) {
+        runCatching {
+            if (err != null) android.util.Log.w("MikroGuard-Repo", "$msg: ${err.message}", err)
+            else android.util.Log.w("MikroGuard-Repo", msg)
+        }
+    }
+
+    private suspend fun resolveTargetIpsAndLease(
+        client: MikroTikClient,
+        device: NetworkDevice
+    ): Pair<List<String>, String?> {
+        val ips = LinkedHashSet<String>()
+        if (device.ip.isNotBlank()) ips.add(device.ip.trim())
+        var resolvedLeaseId = device.leaseId?.takeIf { it.isNotBlank() }
+        if (device.macAddress.isNotBlank()) {
+            val normMac = AppBlockCatalog.normalizeMacUpper(device.macAddress)
+            val leases = runCatching { client.getDhcpLeases() }.getOrDefault(emptyList())
+            val liveLease = leases.firstOrNull {
+                it.macAddress.isNotBlank() && AppBlockCatalog.normalizeMacUpper(it.macAddress) == normMac
+            }
+            if (liveLease != null) {
+                if (liveLease.address.isNotBlank()) ips.add(liveLease.address.trim())
+                if (resolvedLeaseId.isNullOrBlank() && liveLease.id.isNotBlank()) {
+                    resolvedLeaseId = liveLease.id
+                }
+            }
+        }
+        return ips.toList() to resolvedLeaseId
+    }
+
+    private suspend fun flushConnectionsTwice(client: MikroTikClient, ips: Collection<String>) {
+        val unique = ips.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (unique.isEmpty()) return
+        for (ip in unique) {
+            runCatching { client.removeFirewallConnectionsForIp(ip) }
+                .onFailure { logWarn("removeFirewallConnectionsForIp($ip) sweep 1 failed", it) }
+            runCatching { client.removeIpv6FirewallConnectionsForIp(ip) }
+        }
+        delay(350L)
+        for (ip in unique) {
+            runCatching { client.removeFirewallConnectionsForIp(ip) }
+                .onFailure { logWarn("removeFirewallConnectionsForIp($ip) sweep 2 failed", it) }
+            runCatching { client.removeIpv6FirewallConnectionsForIp(ip) }
+        }
+    }
+
+    private suspend fun removePerDeviceMacRawRules(client: MikroTikClient, macAddress: String) {
+        if (macAddress.isBlank()) return
+        val tag = AppBlockCatalog.blockMacCommentTag(macAddress)
+        runCatching {
+            val rawRules = client.getFirewallRawRules()
+            rawRules.filter { it.comment.equals(tag, ignoreCase = true) }.forEach { r ->
+                runCatching { client.removeFirewallRawRule(r.id) }
+            }
+        }.onFailure { logWarn("removePerDeviceMacRawRules IPv4 failed", it) }
+        runCatching {
+            val v6Rules = client.getIpv6FirewallRawRules()
+            v6Rules.filter { it.comment.equals(tag, ignoreCase = true) }.forEach { r ->
+                runCatching { client.removeIpv6FirewallRawRule(r.id) }
+            }
+        }.onFailure { logWarn("removePerDeviceMacRawRules IPv6 failed", it) }
+    }
+
+    private suspend fun ensurePerDeviceMacRawDrop(client: MikroTikClient, macAddress: String) {
+        if (macAddress.isBlank()) return
+        val normMac = AppBlockCatalog.normalizeMacUpper(macAddress)
+        val tag = AppBlockCatalog.blockMacCommentTag(normMac)
+        runCatching {
+            val rawRules = client.getFirewallRawRules()
+            val already = rawRules.any { !it.disabled && it.comment.equals(tag, ignoreCase = true) }
+            if (!already) {
+                val topId = AppBlockCatalog.findFirstRawPreroutingRuleId(rawRules)
+                client.addFirewallRawDropMacRule(
+                    chain = "prerouting",
+                    srcMacAddress = normMac,
+                    comment = tag,
+                    placeBeforeId = topId
+                )
+            }
+        }.onFailure { logWarn("ensurePerDeviceMacRawDrop IPv4 failed for $normMac", it) }
+        runCatching {
+            val v6Rules = client.getIpv6FirewallRawRules()
+            val alreadyV6 = v6Rules.any { !it.disabled && it.comment.equals(tag, ignoreCase = true) }
+            if (!alreadyV6) {
+                val topV6Id = AppBlockCatalog.findFirstRawPreroutingRuleId(v6Rules)
+                client.addIpv6FirewallRawDropMacRule(
+                    chain = "prerouting",
+                    srcMacAddress = normMac,
+                    comment = tag,
+                    placeBeforeId = topV6Id
+                )
+            }
+        }.onFailure { logWarn("ensurePerDeviceMacRawDrop IPv6 failed for $normMac", it) }
+    }
+
     suspend fun approveDevice(settings: RouterSettings, device: NetworkDevice) {
         runWithActiveClient(settings) { resolved ->
             val client = resolved.client
-            if (!device.isStaticLease && !device.leaseId.isNullOrBlank()) {
-                runCatching { client.makeLeaseStatic(device.leaseId) }
+            val (targetIps, leaseId) = resolveTargetIpsAndLease(client, device)
+            if (!device.isStaticLease && !leaseId.isNullOrBlank()) {
+                runCatching { client.makeLeaseStatic(leaseId) }
+            }
+            if (!leaseId.isNullOrBlank()) {
+                runCatching { client.setLeaseBlockAccess(leaseId, false) }
+                    .onFailure { logWarn("setLeaseBlockAccess(false) failed", it) }
             }
             if (!device.rejectedListId.isNullOrBlank()) {
                 runCatching { client.removeAddressListEntry(device.rejectedListId) }
             }
+            // Also clean up any other rejected_devices entries for the device's IP(s)
+            runCatching {
+                val ipSet = targetIps.toSet()
+                client.getAddressLists()
+                    .filter { it.list == DeviceAggregator.LIST_REJECTED && it.address in ipSet && it.id != device.rejectedListId }
+                    .forEach { entry -> runCatching { client.removeAddressListEntry(entry.id) } }
+            }
+            // Remove any per-device IPv4/IPv6 MAC raw drop rules
+            removePerDeviceMacRawRules(client, device.macAddress)
+
             val label = device.nickname.ifBlank { device.hostName.ifBlank { device.ip } }
             val comment = if (device.macAddress.isNotBlank()) device.macAddress + " | " + label else label
             if (device.approvedListId.isNullOrBlank()) {
@@ -264,21 +384,127 @@ class MikroTikRepository(
         }
     }
 
+    /**
+     * Guarantees that any IP in `rejected_devices` (Block Device, Pause Internet, Data Quota)
+     * is dropped IMMEDIATELY — even when FastTrack is active and connections are already established:
+     * 1. `/ip/firewall/raw` `prerouting` drop rules for BOTH `src-address-list` and `dst-address-list`
+     *    (executes BEFORE connection tracking, BEFORE FastTrack, and BEFORE `established,related`).
+     * 2. `/ip/firewall/filter` `forward` drop rules for BOTH `src-address-list` and `dst-address-list`
+     *    placed at the VERY TOP of `forward` (skipping dynamic FastTrack dummy rules) as defense-in-depth.
+     */
+    private suspend fun ensureRejectedDevicesEnforced(client: MikroTikClient) {
+        runCatching {
+            val rawRules = client.getFirewallRawRules()
+            val rawTopId = AppBlockCatalog.findFirstRawPreroutingRuleId(rawRules)
+            val hasRawSrc = rawRules.any {
+                !it.disabled && it.comment.equals(RAW_REJECTED_SRC_COMMENT, ignoreCase = true)
+            }
+            if (!hasRawSrc) {
+                client.addFirewallRawDropAddressListRule(
+                    chain = "prerouting",
+                    listField = "src-address-list",
+                    listName = DeviceAggregator.LIST_REJECTED,
+                    comment = RAW_REJECTED_SRC_COMMENT,
+                    placeBeforeId = rawTopId
+                )
+            }
+            val hasRawDst = rawRules.any {
+                !it.disabled && it.comment.equals(RAW_REJECTED_DST_COMMENT, ignoreCase = true)
+            }
+            if (!hasRawDst) {
+                client.addFirewallRawDropAddressListRule(
+                    chain = "prerouting",
+                    listField = "dst-address-list",
+                    listName = DeviceAggregator.LIST_REJECTED,
+                    comment = RAW_REJECTED_DST_COMMENT,
+                    placeBeforeId = rawTopId
+                )
+            }
+        }.onFailure { logWarn("ensureRejectedDevicesEnforced raw rules failed", it) }
+
+        runCatching {
+            val filterRules = client.getFirewallRules()
+            val staticForwardRules = filterRules.filter {
+                it.chain.equals("forward", ignoreCase = true) && !it.dynamic &&
+                    !it.comment.contains("special dummy rule", ignoreCase = true)
+            }
+            val fasttrackOrEstIdx = staticForwardRules.indexOfFirst { r ->
+                val state = r.connectionState.lowercase()
+                val c = r.comment.lowercase()
+                r.action.equals("fasttrack-connection", ignoreCase = true) ||
+                    state.contains("established") || c.contains("established") || c.contains("fasttrack")
+            }
+            val existingSrcDropIdx = staticForwardRules.indexOfFirst { r ->
+                !r.disabled &&
+                    r.action.equals("drop", ignoreCase = true) &&
+                    (r.comment.equals(FILTER_REJECTED_SRC_COMMENT, ignoreCase = true) ||
+                        r.srcAddressList.equals(DeviceAggregator.LIST_REJECTED, ignoreCase = true))
+            }
+            val srcAboveFasttrack = existingSrcDropIdx >= 0 &&
+                (fasttrackOrEstIdx < 0 || existingSrcDropIdx < fasttrackOrEstIdx)
+            val topId = AppBlockCatalog.findPlaceBeforeRuleId(filterRules)
+            if (!srcAboveFasttrack) {
+                client.addFirewallFilterDropAddressListRule(
+                    listField = "src-address-list",
+                    listName = DeviceAggregator.LIST_REJECTED,
+                    comment = FILTER_REJECTED_SRC_COMMENT,
+                    placeBeforeId = topId
+                )
+            }
+            val existingDstDropIdx = staticForwardRules.indexOfFirst { r ->
+                !r.disabled &&
+                    r.action.equals("drop", ignoreCase = true) &&
+                    (r.comment.equals(FILTER_REJECTED_DST_COMMENT, ignoreCase = true) ||
+                        r.dstAddressList.equals(DeviceAggregator.LIST_REJECTED, ignoreCase = true))
+            }
+            val dstAboveFasttrack = existingDstDropIdx >= 0 &&
+                (fasttrackOrEstIdx < 0 || existingDstDropIdx < fasttrackOrEstIdx)
+            if (!dstAboveFasttrack) {
+                client.addFirewallFilterDropAddressListRule(
+                    listField = "dst-address-list",
+                    listName = DeviceAggregator.LIST_REJECTED,
+                    comment = FILTER_REJECTED_DST_COMMENT,
+                    placeBeforeId = topId
+                )
+            }
+        }.onFailure { logWarn("ensureRejectedDevicesEnforced filter rules failed", it) }
+    }
+
     suspend fun rejectDevice(settings: RouterSettings, device: NetworkDevice) {
         runWithActiveClient(settings) { resolved ->
             val client = resolved.client
+            val (targetIps, leaseId) = resolveTargetIpsAndLease(client, device)
+            val ipSet = targetIps.toSet()
+
             if (!device.approvedListId.isNullOrBlank()) {
                 runCatching { client.removeAddressListEntry(device.approvedListId) }
             }
+            val existingLists = runCatching { client.getAddressLists() }.getOrDefault(emptyList())
+            existingLists
+                .filter { it.list == DeviceAggregator.LIST_APPROVED && it.address in ipSet && it.id != device.approvedListId }
+                .forEach { entry -> runCatching { client.removeAddressListEntry(entry.id) } }
+
+            // Remove any stale/timed rejected_devices entries for these IPs before adding a permanent entry
+            existingLists
+                .filter { it.list == DeviceAggregator.LIST_REJECTED && it.address in ipSet }
+                .forEach { entry -> runCatching { client.removeAddressListEntry(entry.id) } }
+
             val label = device.nickname.ifBlank { device.hostName.ifBlank { device.ip } }
             val comment = if (device.macAddress.isNotBlank()) device.macAddress + " | " + label else label
-            if (device.rejectedListId.isNullOrBlank()) {
-                client.addAddressListEntry(
-                    DeviceAggregator.LIST_REJECTED,
-                    device.ip,
-                    TimestampFormatter.appendTimestampTag(comment)
-                )
+            val stampedComment = TimestampFormatter.appendTimestampTag(comment)
+            for (ip in targetIps) {
+                runCatching {
+                    client.addAddressListEntry(DeviceAggregator.LIST_REJECTED, ip, stampedComment)
+                }.onFailure { logWarn("addAddressListEntry(rejected_devices, $ip) failed", it) }
             }
+
+            ensureRejectedDevicesEnforced(client)
+            ensurePerDeviceMacRawDrop(client, device.macAddress)
+            if (!leaseId.isNullOrBlank()) {
+                runCatching { client.setLeaseBlockAccess(leaseId, true) }
+                    .onFailure { logWarn("setLeaseBlockAccess(true) failed", it) }
+            }
+            flushConnectionsTwice(client, targetIps)
         }
     }
 
@@ -349,6 +575,7 @@ class MikroTikRepository(
                 )
             }
             if (quotaBytes > 0L) {
+                ensureRejectedDevicesEnforced(client)
                 runCatching {
                     client.ensureQuotaEnforcerScheduler(
                         name = QuotaAndScheduleHelper.QUOTA_SCHEDULER_NAME,
@@ -375,21 +602,42 @@ class MikroTikRepository(
     suspend fun pauseDevice(settings: RouterSettings, device: NetworkDevice, timeout: String, preferVpn: Boolean = false) {
         runWithActiveClient(settings, preferVpn) { resolved ->
             val client = resolved.client
+            val (targetIps, _) = resolveTargetIpsAndLease(client, device)
+            val ipSet = targetIps.toSet()
+
             if (!device.rejectedListId.isNullOrBlank()) {
                 runCatching { client.removeAddressListEntry(device.rejectedListId) }
             }
+            // Remove any existing rejected_devices entry for this IP so addAddressListEntryWithTimeout never fails with duplicate entry
+            runCatching {
+                client.getAddressLists()
+                    .filter { it.list == DeviceAggregator.LIST_REJECTED && it.address in ipSet && it.id != device.rejectedListId }
+                    .forEach { entry -> runCatching { client.removeAddressListEntry(entry.id) } }
+            }
             val label = device.nickname.ifBlank { device.hostName.ifBlank { device.ip } }
             val comment = "${DeviceAggregator.PAUSE_COMMENT_TAG} | $label"
-            client.addAddressListEntryWithTimeout(DeviceAggregator.LIST_REJECTED, device.ip, comment, timeout)
+            for (ip in targetIps) {
+                client.addAddressListEntryWithTimeout(DeviceAggregator.LIST_REJECTED, ip, comment, timeout)
+            }
+            ensureRejectedDevicesEnforced(client)
+            flushConnectionsTwice(client, targetIps)
         }
     }
 
     suspend fun resumeDevice(settings: RouterSettings, device: NetworkDevice, preferVpn: Boolean = false) {
         runWithActiveClient(settings, preferVpn) { resolved ->
             val client = resolved.client
+            val (targetIps, _) = resolveTargetIpsAndLease(client, device)
+            val ipSet = targetIps.toSet()
             if (!device.rejectedListId.isNullOrBlank()) {
-                client.removeAddressListEntry(device.rejectedListId)
+                runCatching { client.removeAddressListEntry(device.rejectedListId) }
             }
+            runCatching {
+                client.getAddressLists()
+                    .filter { it.list == DeviceAggregator.LIST_REJECTED && it.address in ipSet && it.id != device.rejectedListId }
+                    .forEach { entry -> runCatching { client.removeAddressListEntry(entry.id) } }
+            }
+            removePerDeviceMacRawRules(client, device.macAddress)
         }
     }
 
@@ -401,8 +649,11 @@ class MikroTikRepository(
         runWithActiveClient(settings, preferVpn) { resolved ->
             val client = resolved.client
             val prefix = QuotaAndScheduleHelper.schedulePrefixForMac(device.macAddress)
-            val existing = client.getFirewallRules().filter { it.comment.startsWith(prefix, ignoreCase = true) }
+            val allRules = client.getFirewallRules()
+            val existing = allRules.filter { it.comment.startsWith(prefix, ignoreCase = true) }
+            val existingIds = existing.map { it.id }.toSet()
             existing.forEach { runCatching { client.removeFirewallFilterRule(it.id) } }
+            val placeBeforeId = AppBlockCatalog.findPlaceBeforeRuleId(allRules.filterNot { it.id in existingIds })
 
             windows.forEachIndexed { idx, timeWindow ->
                 val comment = QuotaAndScheduleHelper.scheduleCommentForMac(device.macAddress, startTime, endTime, idx + 1)
@@ -411,7 +662,8 @@ class MikroTikRepository(
                     action = "drop",
                     srcMacAddress = device.macAddress,
                     time = timeWindow,
-                    comment = comment
+                    comment = comment,
+                    placeBeforeId = placeBeforeId
                 )
             }
         }
@@ -508,18 +760,27 @@ class MikroTikRepository(
         runWithActiveClient(settings, preferVpn) { resolved ->
             val client = resolved.client
             val rules = client.getFirewallRules()
-            val placeBeforeId = AppBlockCatalog.findPlaceBeforeRuleId(rules)
             val quicTag = AppBlockCatalog.quicCommentTag(device.macAddress)
             val removedIds = HashSet<String>()
 
             if (block) {
+                // Remove stale rules for the target apps AND any stale QUIC rule so everything
+                // is freshly placed at the VERY TOP of `forward` (above FastTrack & established).
                 for (rawId in appIds) {
                     val app = AppBlockCatalog.appById(rawId) ?: continue
                     val tag = AppBlockCatalog.appCommentTag(device.macAddress, app.id)
-                    // Clean up any stale rules for this exact app tag first
                     rules.filter { it.comment.equals(tag, ignoreCase = true) }.forEach { r ->
                         if (removedIds.add(r.id)) runCatching { client.removeFirewallFilterRule(r.id) }
                     }
+                }
+                rules.filter { it.comment.equals(quicTag, ignoreCase = true) }.forEach { r ->
+                    if (removedIds.add(r.id)) runCatching { client.removeFirewallFilterRule(r.id) }
+                }
+                val placeBeforeId = AppBlockCatalog.findPlaceBeforeRuleId(rules.filterNot { it.id in removedIds })
+
+                for (rawId in appIds) {
+                    val app = AppBlockCatalog.appById(rawId) ?: continue
+                    val tag = AppBlockCatalog.appCommentTag(device.macAddress, app.id)
                     for (domain in app.domains) {
                         client.addTlsAppBlockRule(
                             srcAddress = device.ip,
@@ -529,14 +790,12 @@ class MikroTikRepository(
                         )
                     }
                 }
-                val hasQuic = rules.any { !it.disabled && it.comment.equals(quicTag, ignoreCase = true) }
-                if (!hasQuic) {
-                    client.addQuicDropRule(
-                        srcAddress = device.ip,
-                        comment = quicTag,
-                        placeBeforeId = placeBeforeId
-                    )
-                }
+                client.addQuicDropRule(
+                    srcAddress = device.ip,
+                    comment = quicTag,
+                    placeBeforeId = placeBeforeId
+                )
+                flushConnectionsTwice(client, listOf(device.ip))
             } else {
                 val targetTags = appIds.mapNotNull { AppBlockCatalog.appById(it)?.id }
                     .map { AppBlockCatalog.appCommentTag(device.macAddress, it).lowercase() }
@@ -564,6 +823,18 @@ class MikroTikRepository(
         }
     }
 
+    /** Mutable in-memory view of the router's NAT + filter rules, fetched once and kept in sync locally. */
+    class SafeDnsRuleCache(
+        val natRules: MutableList<NatRule>,
+        val filterRules: MutableList<FirewallRule>
+    )
+
+    suspend fun loadSafeDnsRuleCache(client: MikroTikClient): SafeDnsRuleCache =
+        SafeDnsRuleCache(
+            natRules = runCatching { client.getNatRules() }.getOrDefault(emptyList()).toMutableList(),
+            filterRules = client.getFirewallRules().toMutableList()
+        )
+
     suspend fun setDeviceSafeDns(
         settings: RouterSettings,
         device: NetworkDevice,
@@ -572,43 +843,141 @@ class MikroTikRepository(
     ) {
         if (device.macAddress.isBlank() || device.ip.isBlank()) return
         runWithActiveClient(settings, preferVpn) { resolved ->
+            applyDeviceSafeDns(resolved.client, device, enabled, loadSafeDnsRuleCache(resolved.client))
+        }
+    }
+
+    /** Applies per-device Safe DNS using an already-fetched [cache]; updates the cache with every change. */
+    suspend fun applyDeviceSafeDns(
+        client: MikroTikClient,
+        device: NetworkDevice,
+        enabled: Boolean,
+        cache: SafeDnsRuleCache
+    ) {
+        if (device.macAddress.isBlank() || device.ip.isBlank()) return
+        val natRules = cache.natRules
+        val filterRules = cache.filterRules
+        val udpTag = SafeDnsAndWebBlock.safeDnsUdpComment(device.macAddress)
+        val tcpTag = SafeDnsAndWebBlock.safeDnsTcpComment(device.macAddress)
+        val dotTag = SafeDnsAndWebBlock.safeDnsDotComment(device.macAddress)
+
+        suspend fun removeExisting() {
+            val natIds = natRules.filter { SafeDnsAndWebBlock.isSafeDnsCommentForMac(it.comment, device.macAddress) }.map { it.id }
+            for (id in natIds) {
+                runCatching { client.removeNatRule(id) }
+                natRules.removeAll { it.id == id }
+            }
+            val filterIds = filterRules.filter { it.comment.equals(dotTag, ignoreCase = true) }.map { it.id }
+            for (id in filterIds) {
+                runCatching { client.removeFirewallFilterRule(id) }
+                filterRules.removeAll { it.id == id }
+            }
+        }
+
+        removeExisting()
+        if (enabled) {
+            client.addSafeDnsNatRule(
+                srcAddress = device.ip,
+                protocol = "udp",
+                toAddress = SafeDnsAndWebBlock.CLOUDFLARE_FAMILY_DNS,
+                comment = udpTag
+            )
+            client.addSafeDnsNatRule(
+                srcAddress = device.ip,
+                protocol = "tcp",
+                toAddress = SafeDnsAndWebBlock.CLOUDFLARE_FAMILY_DNS,
+                comment = tcpTag
+            )
+            val placeBeforeId = AppBlockCatalog.findPlaceBeforeRuleId(filterRules)
+            client.addDotDropRule(
+                srcAddress = device.ip,
+                comment = dotTag,
+                placeBeforeId = placeBeforeId
+            )
+            natRules.add(NatRule(id = "local-" + udpTag, chain = "dstnat", action = "dst-nat", srcAddress = device.ip, protocol = "udp", dstPort = "53", toAddresses = SafeDnsAndWebBlock.CLOUDFLARE_FAMILY_DNS, toPorts = "53", comment = udpTag))
+            natRules.add(NatRule(id = "local-" + tcpTag, chain = "dstnat", action = "dst-nat", srcAddress = device.ip, protocol = "tcp", dstPort = "53", toAddresses = SafeDnsAndWebBlock.CLOUDFLARE_FAMILY_DNS, toPorts = "53", comment = tcpTag))
+            filterRules.add(FirewallRule(id = "local-" + dotTag, chain = "forward", action = "drop", comment = dotTag, srcAddress = device.ip, protocol = "tcp", dstPort = "853"))
+        }
+    }
+
+    /**
+     * v1.9.3 instant Home-Wide +18 Safe DNS: 3 router-wide rules scoped to the LAN subnet.
+     * ON : fetch NAT once + filter once, add only the missing home-wide rules (<= 5 API calls).
+     * OFF: fetch NAT once + filter once, remove the 3 home-wide rules AND any leftover per-device
+     *      mikroguard:safedns: rules from those same lists (upgrade cleanup from v1.9.1/v1.9.2).
+     * Returns the resulting home-wide state.
+     */
+    suspend fun setHomeWideSafeDns(
+        settings: RouterSettings,
+        enabled: Boolean,
+        lanSubnet: String,
+        preferVpn: Boolean = false
+    ): Boolean {
+        return runWithActiveClient(settings, preferVpn) { resolved ->
             val client = resolved.client
-            val natRules = runCatching { client.getNatRules() }.getOrDefault(emptyList())
-            val filterRules = client.getFirewallRules()
-            val udpTag = SafeDnsAndWebBlock.safeDnsUdpComment(device.macAddress)
-            val tcpTag = SafeDnsAndWebBlock.safeDnsTcpComment(device.macAddress)
-            val dotTag = SafeDnsAndWebBlock.safeDnsDotComment(device.macAddress)
+            val cache = loadSafeDnsRuleCache(client)
+            val natRules = cache.natRules
+            val filterRules = cache.filterRules
+            val subnet = lanSubnet.trim().ifBlank { SafeDnsAndWebBlock.FALLBACK_LAN_SUBNET }
+
+            suspend fun removeNat(predicate: (NatRule) -> Boolean) {
+                for (id in natRules.filter(predicate).map { it.id }) {
+                    runCatching { client.removeNatRule(id) }
+                    natRules.removeAll { it.id == id }
+                }
+            }
+            suspend fun removeFilter(predicate: (FirewallRule) -> Boolean) {
+                for (id in filterRules.filter(predicate).map { it.id }) {
+                    runCatching { client.removeFirewallFilterRule(id) }
+                    filterRules.removeAll { it.id == id }
+                }
+            }
 
             if (enabled) {
-                natRules.filter { SafeDnsAndWebBlock.isSafeDnsCommentForMac(it.comment, device.macAddress) }
-                    .forEach { runCatching { client.removeNatRule(it.id) } }
-                filterRules.filter { it.comment.equals(dotTag, ignoreCase = true) }
-                    .forEach { runCatching { client.removeFirewallFilterRule(it.id) } }
+                // Drop disabled leftovers of our own home-wide rules so they don't shadow the new ones.
+                removeNat { it.disabled && SafeDnsAndWebBlock.isHomeWideSafeDnsComment(it.comment) }
+                removeFilter { it.disabled && SafeDnsAndWebBlock.isHomeWideSafeDnsComment(it.comment) }
 
-                client.addSafeDnsNatRule(
-                    srcAddress = device.ip,
-                    protocol = "udp",
-                    toAddress = SafeDnsAndWebBlock.CLOUDFLARE_FAMILY_DNS,
-                    comment = udpTag
-                )
-                client.addSafeDnsNatRule(
-                    srcAddress = device.ip,
-                    protocol = "tcp",
-                    toAddress = SafeDnsAndWebBlock.CLOUDFLARE_FAMILY_DNS,
-                    comment = tcpTag
-                )
-                val placeBeforeId = AppBlockCatalog.findPlaceBeforeRuleId(filterRules)
-                client.addDotDropRule(
-                    srcAddress = device.ip,
-                    comment = dotTag,
-                    placeBeforeId = placeBeforeId
-                )
+                fun hasNat(tag: String) = natRules.any { !it.disabled && it.comment.trim().equals(tag, ignoreCase = true) }
+                if (!hasNat(SafeDnsAndWebBlock.HOMEWIDE_UDP_COMMENT)) {
+                    client.addHomeWideSafeDnsNatRule(
+                        srcSubnet = subnet,
+                        protocol = "udp",
+                        toAddress = SafeDnsAndWebBlock.CLOUDFLARE_FAMILY_DNS,
+                        comment = SafeDnsAndWebBlock.HOMEWIDE_UDP_COMMENT
+                    )
+                    natRules.add(NatRule(id = "local-hw-udp", chain = "dstnat", action = "dst-nat", srcAddress = subnet, protocol = "udp", comment = SafeDnsAndWebBlock.HOMEWIDE_UDP_COMMENT))
+                }
+                if (!hasNat(SafeDnsAndWebBlock.HOMEWIDE_TCP_COMMENT)) {
+                    client.addHomeWideSafeDnsNatRule(
+                        srcSubnet = subnet,
+                        protocol = "tcp",
+                        toAddress = SafeDnsAndWebBlock.CLOUDFLARE_FAMILY_DNS,
+                        comment = SafeDnsAndWebBlock.HOMEWIDE_TCP_COMMENT
+                    )
+                    natRules.add(NatRule(id = "local-hw-tcp", chain = "dstnat", action = "dst-nat", srcAddress = subnet, protocol = "tcp", comment = SafeDnsAndWebBlock.HOMEWIDE_TCP_COMMENT))
+                }
+                if (filterRules.none { !it.disabled && it.comment.trim().equals(SafeDnsAndWebBlock.HOMEWIDE_DOT_COMMENT, ignoreCase = true) }) {
+                    client.addDotDropRule(
+                        srcAddress = subnet,
+                        comment = SafeDnsAndWebBlock.HOMEWIDE_DOT_COMMENT,
+                        placeBeforeId = AppBlockCatalog.findPlaceBeforeRuleId(filterRules)
+                    )
+                }
+                true
             } else {
-                natRules.filter { SafeDnsAndWebBlock.isSafeDnsCommentForMac(it.comment, device.macAddress) }
-                    .forEach { runCatching { client.removeNatRule(it.id) } }
-                filterRules.filter { it.comment.equals(dotTag, ignoreCase = true) }
-                    .forEach { runCatching { client.removeFirewallFilterRule(it.id) } }
+                removeNat { SafeDnsAndWebBlock.isHomeWideSafeDnsComment(it.comment) || SafeDnsAndWebBlock.isPerDeviceSafeDnsComment(it.comment) }
+                removeFilter { SafeDnsAndWebBlock.isHomeWideSafeDnsComment(it.comment) || SafeDnsAndWebBlock.isPerDeviceSafeDnsComment(it.comment) }
+                false
             }
+        }
+    }
+
+    /** Reads the current router-wide Home-Wide +18 state (2 API calls). */
+    suspend fun fetchHomeWideSafeDnsEnabled(settings: RouterSettings, preferVpn: Boolean = false): Boolean {
+        return runWithActiveClient(settings, preferVpn) { resolved ->
+            val cache = loadSafeDnsRuleCache(resolved.client)
+            SafeDnsAndWebBlock.parseHomeWideSafeDnsEnabled(cache.natRules, cache.filterRules)
         }
     }
 
@@ -624,29 +993,27 @@ class MikroTikRepository(
         runWithActiveClient(settings, preferVpn) { resolved ->
             val client = resolved.client
             val rules = client.getFirewallRules()
-            val placeBeforeId = AppBlockCatalog.findPlaceBeforeRuleId(rules)
             val tag = SafeDnsAndWebBlock.webBlockComment(device.macAddress, domain)
             val quicTag = AppBlockCatalog.quicCommentTag(device.macAddress)
             val removedIds = HashSet<String>()
 
             if (block) {
-                rules.filter { it.comment.equals(tag, ignoreCase = true) }.forEach { r ->
+                rules.filter { it.comment.equals(tag, ignoreCase = true) || it.comment.equals(quicTag, ignoreCase = true) }.forEach { r ->
                     if (removedIds.add(r.id)) runCatching { client.removeFirewallFilterRule(r.id) }
                 }
+                val placeBeforeId = AppBlockCatalog.findPlaceBeforeRuleId(rules.filterNot { it.id in removedIds })
                 client.addTlsAppBlockRule(
                     srcAddress = device.ip,
                     tlsHost = SafeDnsAndWebBlock.tlsHostForDomain(domain),
                     comment = tag,
                     placeBeforeId = placeBeforeId
                 )
-                val hasQuic = rules.any { !it.disabled && it.comment.equals(quicTag, ignoreCase = true) }
-                if (!hasQuic) {
-                    client.addQuicDropRule(
-                        srcAddress = device.ip,
-                        comment = quicTag,
-                        placeBeforeId = placeBeforeId
-                    )
-                }
+                client.addQuicDropRule(
+                    srcAddress = device.ip,
+                    comment = quicTag,
+                    placeBeforeId = placeBeforeId
+                )
+                flushConnectionsTwice(client, listOf(device.ip))
             } else {
                 rules.filter { it.comment.equals(tag, ignoreCase = true) }.forEach { r ->
                     if (removedIds.add(r.id)) runCatching { client.removeFirewallFilterRule(r.id) }
@@ -675,16 +1042,36 @@ class MikroTikRepository(
         category: DeviceCategory,
         preferVpn: Boolean = false
     ) {
-        if (device.macAddress.isBlank() || device.ip.isBlank()) return
-        if (category.blockedApps.isNotEmpty()) {
-            toggleDeviceAppsBlock(settings, device, category.blockedApps.toList(), block = true, preferVpn = preferVpn)
-        }
-        if (category.safeDnsAdultBlock != device.safeDnsEnabled) {
-            setDeviceSafeDns(settings, device, enabled = category.safeDnsAdultBlock, preferVpn = preferVpn)
-        }
-        for (domain in category.customBlockedDomains) {
-            if (!device.customBlockedDomains.contains(domain)) {
-                setDeviceCustomWebsiteBlock(settings, device, domain, block = true, preferVpn = preferVpn)
+        applyCategoryRestrictionsToDevices(settings, listOf(device), category, preferVpn)
+    }
+
+    /**
+     * Applies a category to many devices while fetching the NAT + filter rule lists only ONCE
+     * (instead of twice per device for Safe DNS), keeping category Safe DNS toggles snappy.
+     */
+    suspend fun applyCategoryRestrictionsToDevices(
+        settings: RouterSettings,
+        devices: List<NetworkDevice>,
+        category: DeviceCategory,
+        preferVpn: Boolean = false
+    ) {
+        val targets = devices.filter { it.macAddress.isNotBlank() && it.ip.isNotBlank() }
+        if (targets.isEmpty()) return
+        var cache: SafeDnsRuleCache? = null
+        for (device in targets) {
+            if (category.blockedApps.isNotEmpty()) {
+                toggleDeviceAppsBlock(settings, device, category.blockedApps.toList(), block = true, preferVpn = preferVpn)
+            }
+            if (category.safeDnsAdultBlock != device.safeDnsEnabled) {
+                runWithActiveClient(settings, preferVpn) { resolved ->
+                    val c = cache ?: loadSafeDnsRuleCache(resolved.client).also { cache = it }
+                    applyDeviceSafeDns(resolved.client, device, enabled = category.safeDnsAdultBlock, cache = c)
+                }
+            }
+            for (domain in category.customBlockedDomains) {
+                if (!device.customBlockedDomains.contains(domain)) {
+                    setDeviceCustomWebsiteBlock(settings, device, domain, block = true, preferVpn = preferVpn)
+                }
             }
         }
     }
@@ -714,5 +1101,139 @@ class MikroTikRepository(
         runWithActiveClient(settings, preferVpn) { resolved ->
             resolved.client.rebootRouter()
         }
+    }
+
+    suspend fun getTrafficFlowStatus(
+        settings: RouterSettings,
+        preferVpn: Boolean = false,
+        collectorHost: String = TrafficFlowStatus.DEFAULT_COLLECTOR_HOST,
+        collectorPort: Int = TrafficFlowStatus.DEFAULT_COLLECTOR_PORT
+    ): TrafficFlowStatus {
+        return runWithActiveClient(settings, preferVpn) { resolved ->
+            val cfg = resolved.client.getTrafficFlowConfig()
+            val targets = resolved.client.getTrafficFlowTargets()
+            val rules = runCatching { resolved.client.getFirewallRules() }.getOrDefault(emptyList())
+            TrafficFlowPolicy.evaluateStatus(cfg, targets, rules, collectorHost, collectorPort)
+        }
+    }
+
+    suspend fun configureTrafficFlow(
+        settings: RouterSettings,
+        enabled: Boolean,
+        collectorHost: String = TrafficFlowStatus.DEFAULT_COLLECTOR_HOST,
+        collectorPort: Int = TrafficFlowStatus.DEFAULT_COLLECTOR_PORT,
+        preferVpn: Boolean = false
+    ): TrafficFlowStatus {
+        return runWithActiveClient(settings, preferVpn) { resolved ->
+            val existingTargets = resolved.client.getTrafficFlowTargets()
+            val matching = TrafficFlowPolicy.findMatchingTargets(existingTargets, collectorHost, collectorPort)
+            if (enabled) {
+                resolved.client.setTrafficFlowConfig(
+                    enabled = true,
+                    interfaces = "all",
+                    activeTimeout = "1m",
+                    inactiveTimeout = "15s",
+                    cacheEntries = "4k"
+                )
+                if (matching.isEmpty()) {
+                    resolved.client.addTrafficFlowTarget(collectorHost, collectorPort, version = "9")
+                } else {
+                    val primaryId = matching.first()[".id"].orEmpty()
+                    if (primaryId.isNotBlank()) {
+                        resolved.client.updateTrafficFlowTarget(
+                            targetId = primaryId,
+                            dstAddress = collectorHost,
+                            port = collectorPort,
+                            version = "9",
+                            disabled = false
+                        )
+                    }
+                    // Deduplicate any extra matching targets
+                    matching.drop(1).forEach { extra ->
+                        val extraId = extra[".id"].orEmpty()
+                        if (extraId.isNotBlank()) {
+                            runCatching { resolved.client.removeTrafficFlowTarget(extraId) }
+                        }
+                    }
+                }
+            } else {
+                resolved.client.setTrafficFlowConfig(enabled = false)
+                matching.forEach { target ->
+                    val id = target[".id"].orEmpty()
+                    if (id.isNotBlank()) {
+                        runCatching { resolved.client.removeTrafficFlowTarget(id) }
+                    }
+                }
+            }
+            val cfg = resolved.client.getTrafficFlowConfig()
+            val targets = resolved.client.getTrafficFlowTargets()
+            val rules = runCatching { resolved.client.getFirewallRules() }.getOrDefault(emptyList())
+            TrafficFlowPolicy.evaluateStatus(cfg, targets, rules, collectorHost, collectorPort)
+        }
+    }
+
+    /** v2.0.2: hardware identity + the host actually used, for the stable cloud routerId. */
+    suspend fun getRouterHardwareIdentity(
+        settings: RouterSettings,
+        preferVpn: Boolean = false
+    ): Pair<RouterHardwareIdentity, String> {
+        return runWithActiveClient(settings, preferVpn) { resolved ->
+            val hw = runCatching { resolved.client.getRouterHardwareIdentity() }.getOrDefault(RouterHardwareIdentity())
+            hw to resolved.host
+        }
+    }
+
+    suspend fun fetchDnsCache(
+        settings: RouterSettings,
+        preferVpn: Boolean = false
+    ): List<DnsCacheEntry> {
+        return runWithActiveClient(settings, preferVpn) { resolved ->
+            resolved.client.getDnsCacheEntries().take(500)
+        }
+    }
+}
+
+object TrafficFlowPolicy {
+    fun isTruthy(value: String?): Boolean {
+        val v = value.orEmpty().trim().lowercase()
+        return v == "true" || v == "yes" || v == "1"
+    }
+
+    fun isFastTrackActive(rules: List<FirewallRule>): Boolean =
+        rules.any { !it.disabled && it.action.equals("fasttrack-connection", ignoreCase = true) }
+
+    fun findMatchingTargets(
+        targets: List<Map<String, String>>,
+        collectorHost: String,
+        collectorPort: Int
+    ): List<Map<String, String>> {
+        val hostNorm = collectorHost.trim()
+        val portStr = collectorPort.toString()
+        return targets.filter { row ->
+            val dst = row["dst-address"].orEmpty().trim().substringBefore("/")
+            val port = row["port"].orEmpty().trim()
+            dst == hostNorm && (port.isBlank() || port == portStr)
+        }
+    }
+
+    fun evaluateStatus(
+        config: Map<String, String>,
+        targets: List<Map<String, String>>,
+        rules: List<FirewallRule>,
+        collectorHost: String = TrafficFlowStatus.DEFAULT_COLLECTOR_HOST,
+        collectorPort: Int = TrafficFlowStatus.DEFAULT_COLLECTOR_PORT
+    ): TrafficFlowStatus {
+        val enabled = isTruthy(config["enabled"])
+        val matching = findMatchingTargets(targets, collectorHost, collectorPort)
+        val activeTarget = matching.firstOrNull { !isTruthy(it["disabled"]) }
+        val version = activeTarget?.get("version").orEmpty().ifBlank { "9" }
+        return TrafficFlowStatus(
+            enabled = enabled,
+            targetHost = collectorHost,
+            targetPort = collectorPort,
+            version = version,
+            targetExists = activeTarget != null,
+            fastTrackActive = isFastTrackActive(rules)
+        )
     }
 }

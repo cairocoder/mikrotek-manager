@@ -1,6 +1,16 @@
-# MikroGuard User Guide — v1.9.0
+# MikroGuard User Guide — v1.9.2
 
 **MikroGuard** is the new name of *Mikrotek Manager* (same app and package; it updates over your current install without losing settings).
+
+## What's New in v1.9.2
+- **Redesigned switches on every screen:** OFF switches now show a warm sand track with a navy-slate knob and a fine navy outline; ON switches are Deep Navy (light mode) or Warm Gold (dark mode), matching the MikroGuard palette. The VPN OFF dot is restyled to match.
+
+## What's New in v1.9.1
+- **Pending Requests show full device details:** type, model/suggested name, discovery source (or "OUI Only"), IP, MAC, hostname, vendor and DHCP info; tap a pending card to open full Device Details with Allow/Block, and use **Smart Scan** on the Pending tab.
+- **Better model discovery:** multicast reception fixed, new pending devices scanned immediately, unicast SSDP + Samsung SmartView probes, short Samsung hostnames decoded.
+- **Large device-type badge and a per-device "Check Type" button** on Approved, Pending and Blocked cards and in Device Details.
+- **App Logs** moved to Settings → Advanced Settings; the duplicate Home VPN shortcut is now **Smart Scan**.
+- **🔞 Adult & Pornography (+18)** now appears as a category inside the App & Content Blocker (synced with the +18 Safe DNS switch), and Home has a 1-tap **Block +18 Home-Wide** toggle showing "Active on X of Y devices".
 
 ## What's New in v1.9.0
 - **Deep Device Model Identification (Approved, Pending & Blocked):** Identifies exact models such as **Samsung Galaxy A56 5G**, **Samsung Galaxy Tab S9+**, **iPhone 16 Pro Max**, **LG WebOS TV**, and **PlayStation 5** using an offline catalog (`DeviceModelCatalog`), active LAN **mDNS / SSDP / NetBIOS / rDNS** discovery (`LanModelDiscovery`), and online model-code lookup (`ModelOnlineLookup`).

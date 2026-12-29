@@ -170,7 +170,10 @@ object DeviceAggregator {
                 safeDnsEnabled = safeDnsEnabled,
                 customBlockedDomains = customBlockedDomains,
                 exactModel = identity.exactModel,
-                discoverySource = identity.discoverySource
+                discoverySource = identity.discoverySource,
+                dhcpClassId = lease?.classId.orEmpty(),
+                dhcpClientId = lease?.clientId.orEmpty(),
+                dhcpServer = lease?.server.orEmpty()
             )
         }.sortedWith(
             compareBy<NetworkDevice> {
@@ -191,7 +194,8 @@ object DeviceAggregator {
             defaultBlockRuleId = defaultBlockRule?.id,
             defaultBlockEnabled = defaultBlockRule != null && !defaultBlockRule.disabled,
             activeRoute = activeRoute,
-            connectedHost = connectedHost
+            connectedHost = connectedHost,
+            homeWideSafeDnsEnabled = SafeDnsAndWebBlock.parseHomeWideSafeDnsEnabled(natRules, firewallRules)
         )
     }
 }
