@@ -2,9 +2,14 @@ package com.cairocoder.mikrotekmanager.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -41,6 +46,7 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Group
@@ -52,6 +58,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -76,6 +84,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -92,6 +103,7 @@ import com.cairocoder.mikrotekmanager.data.SafeDnsAndWebBlock
 import com.cairocoder.mikrotekmanager.model.ActiveRoute
 import com.cairocoder.mikrotekmanager.model.RouterApiBadgeStatus
 import com.cairocoder.mikrotekmanager.model.DataQuotaPreset
+import com.cairocoder.mikrotekmanager.model.DeviceStatus
 import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.util.Formatters
@@ -256,7 +268,14 @@ fun DeviceDetailSheet(
     onAssignCategory: (String?) -> Unit = {},
     onToggleSafeDns: (Boolean) -> Unit = {},
     onAddBlockedWebsite: (String) -> Unit = {},
-    onRemoveBlockedWebsite: (String) -> Unit = {}
+    onRemoveBlockedWebsite: (String) -> Unit = {},
+    onApprovePending: (() -> Unit)? = null,
+    onRejectPending: (() -> Unit)? = null,
+    onScanModel: (() -> Unit)? = null,
+    isScanningModels: Boolean = false,
+    onCheckType: (() -> Unit)? = null,
+    isCheckingType: Boolean = false,
+    homeWideSafeDnsEnabled: Boolean = false
 ) {
     val strings = LocalAppStrings.current
     var nameInput by remember(device.macAddress) { mutableStateOf(device.displayName) }
@@ -327,6 +346,141 @@ fun DeviceDetailSheet(
                         color = if (device.isOnline) MintSafe else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold
                     )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DeviceTypePill(device, modifier = Modifier.weight(1f, fill = false))
+                if (onCheckType != null) {
+                    Spacer(Modifier.width(8.dp))
+                    CheckTypeButton(device = device, isChecking = isCheckingType, onClick = onCheckType)
+                }
+            }
+
+            // Device identity & discovery details (shown for Pending, Approved and Blocked alike)
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = WarmGold.copy(alpha = 0.08f)),
+                border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.35f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (strings.isArabic) "هوية الجهاز" else "Device Identity",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            color = when (device.status) {
+                                DeviceStatus.PENDING -> WarmGold.copy(alpha = 0.2f)
+                                DeviceStatus.BLOCKED -> CoralBlocked.copy(alpha = 0.16f)
+                                else -> MintSafe.copy(alpha = 0.16f)
+                            },
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = when (device.status) {
+                                    DeviceStatus.PENDING -> if (strings.isArabic) "طلب جديد" else "Pending Request"
+                                    DeviceStatus.BLOCKED -> if (strings.isArabic) "محظور" else "Blocked"
+                                    else -> if (strings.isArabic) "مسموح" else "Approved"
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    IdentityDetailRow(if (strings.isArabic) "الموديل الدقيق" else "Exact Model", device.exactModel.ifBlank { if (strings.isArabic) "غير معروف بعد" else "Not discovered yet" }, ltr = device.exactModel.isNotBlank())
+                    IdentityDetailRow(
+                        if (strings.isArabic) "مصدر التعرّف" else "Discovery Source",
+                        device.discoverySource.ifBlank {
+                            if (device.vendorName.isNotBlank()) (if (strings.isArabic) "OUI فقط (الشركة من MAC)" else "OUI Only (vendor from MAC)")
+                            else if (device.osHint.isNotBlank()) "DHCP"
+                            else "-"
+                        }
+                    )
+                    IdentityDetailRow(if (strings.isArabic) "نوع الجهاز" else "Device Type", device.deviceType.label(strings.language))
+                    IdentityDetailRow(if (strings.isArabic) "الشركة المصنّعة" else "Vendor", device.vendorName.ifBlank { "-" })
+                    IdentityDetailRow(if (strings.isArabic) "اسم الشبكة (DHCP)" else "DHCP Hostname", device.hostName.ifBlank { "-" }, ltr = true)
+                    if (device.dhcpClassId.isNotBlank()) IdentityDetailRow(if (strings.isArabic) "DHCP Class ID" else "DHCP Class ID", device.dhcpClassId, ltr = true)
+                    if (device.dhcpClientId.isNotBlank()) IdentityDetailRow("DHCP Client ID", device.dhcpClientId, ltr = true)
+                    IdentityDetailRow("IP", device.ip, ltr = true)
+                    IdentityDetailRow("MAC", device.macAddress.ifBlank { "-" }, ltr = true)
+                    if (device.isRandomizedMac) {
+                        Text(
+                            text = if (strings.isArabic) "MAC عشوائي (Private Wi-Fi) — الشركة لا يمكن معرفتها من الـ MAC" else "Randomized MAC (Private Wi-Fi) — vendor can't be read from the MAC",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WarmGold
+                        )
+                    }
+                    if (device.dhcpServer.isNotBlank()) IdentityDetailRow(if (strings.isArabic) "سيرفر DHCP" else "DHCP Server", device.dhcpServer, ltr = true)
+                    if (device.lastSeen.isNotBlank()) IdentityDetailRow(if (strings.isArabic) "آخر ظهور" else "Last Seen", device.lastSeen, ltr = true)
+                    if (device.neighborHint.isNotBlank()) IdentityDetailRow(if (strings.isArabic) "معلومة الجوار" else "Neighbor Info", device.neighborHint, ltr = true)
+                    if (onScanModel != null) {
+                        OutlinedButton(
+                            onClick = onScanModel,
+                            enabled = !isScanningModels,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            if (isScanningModels) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = WarmGold, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (isScanningModels) (if (strings.isArabic) "جاري فحص الموديل…" else "Scanning model…")
+                                else (if (strings.isArabic) "فحص موديل الجهاز" else "Scan Device Model"),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (device.status == DeviceStatus.PENDING && (onApprovePending != null || onRejectPending != null)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (onApprovePending != null) {
+                        Button(
+                            onClick = onApprovePending,
+                            enabled = !isActionRunning,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = MintSafe, contentColor = Color.White),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (strings.isArabic) "سماح بالدخول" else "Allow")
+                        }
+                    }
+                    if (onRejectPending != null) {
+                        OutlinedButton(
+                            onClick = onRejectPending,
+                            enabled = !isActionRunning,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralBlocked),
+                            border = BorderStroke(1.dp, CoralBlocked.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (strings.isArabic) "رفض وحظر" else "Block")
+                        }
+                    }
                 }
             }
 
@@ -451,11 +605,21 @@ fun DeviceDetailSheet(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (homeWideSafeDnsEnabled) {
+                                Text(
+                                    text = if (strings.isArabic) "🔞 حماية +18 مفعّلة بالفعل على الشبكة بالكامل (كل الأجهزة)"
+                                    else "🔞 +18 protection is already active network-wide (all devices)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CoralBlocked,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
-                    Switch(
-                        checked = device.safeDnsEnabled,
-                        enabled = !isActionRunning,
+                    MikroGuardSwitch(
+                        checked = device.safeDnsEnabled || homeWideSafeDnsEnabled,
+                        checkedTrackColor = if (isSystemInDarkTheme()) null else MintSafe,
+                        enabled = !isActionRunning && !homeWideSafeDnsEnabled,
                         onCheckedChange = onToggleSafeDns
                     )
                 }
@@ -510,6 +674,35 @@ fun DeviceDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                run {
+                    val adultOn = device.safeDnsEnabled || homeWideSafeDnsEnabled
+                    FilterChip(
+                        selected = adultOn,
+                        enabled = !isActionRunning && !homeWideSafeDnsEnabled,
+                        onClick = { onToggleSafeDns(!adultOn) },
+                        leadingIcon = {
+                            MikroGuardDuotoneIcon(MikroGuardIcon.SafePlus18, active = adultOn, size = 16.dp)
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CoralBlocked.copy(alpha = 0.22f),
+                            selectedLabelColor = CoralBlocked,
+                            selectedLeadingIconColor = CoralBlocked
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = !isActionRunning,
+                            selected = adultOn,
+                            borderColor = CoralBlocked.copy(alpha = 0.55f),
+                            selectedBorderColor = CoralBlocked
+                        ),
+                        label = {
+                            Text(
+                                if (strings.isArabic) "🔞 محتوى إباحي (+18)" else "🔞 Adult & Pornography (+18)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    )
+                }
                 AppBlockCatalog.categories.forEach { category ->
                     val isBlocked = AppBlockCatalog.isCategoryFullyBlocked(category, device.blockedApps)
                     FilterChip(
@@ -896,4 +1089,256 @@ fun DeviceDetailSheet(
             }
         }
     }
+}
+
+@Composable
+private fun IdentityDetailRow(label: String, value: String, ltr: Boolean = false) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (ltr) {
+            LtrText(value, style = MaterialTheme.typography.labelSmall, monospace = true)
+        } else {
+            Text(value, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/** Large, bold, high-contrast device-type pill shown on every device card and in the detail sheet. */
+@Composable
+fun DeviceTypePill(
+    device: NetworkDevice,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val strings = LocalAppStrings.current
+    val isDark = isSystemInDarkTheme()
+    val known = device.deviceType != DeviceType.OTHER
+    val bg = if (known) {
+        if (isDark) WarmGold.copy(alpha = 0.22f) else NavyPrimary
+    } else {
+        if (isDark) MaterialTheme.colorScheme.surfaceVariant else WarmGoldSoft
+    }
+    val fg = if (known) {
+        if (isDark) WarmGold else Color.White
+    } else {
+        if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else NavyPrimary
+    }
+    val label = if (known) device.deviceType.label(strings.language)
+    else if (strings.isArabic) "النوع غير محدد" else "Type unknown"
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(999.dp),
+        border = if (known) null else BorderStroke(1.dp, WarmGold.copy(alpha = 0.7f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = if (compact) 9.dp else 11.dp, vertical = if (compact) 4.dp else 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                deviceTypeIcon(device.deviceType),
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(if (compact) 15.dp else 17.dp)
+            )
+            Text(
+                text = label,
+                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = fg,
+                maxLines = 1
+            )
+            if (device.exactModel.isBlank() && device.vendorName.isNotBlank() && !device.isRandomizedMac) {
+                Text(
+                    text = "• " + device.vendorName,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fg.copy(alpha = 0.85f),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/** True when the device type/model is still missing or only known from the MAC vendor (OUI). */
+fun deviceNeedsTypeCheck(device: NetworkDevice): Boolean =
+    device.exactModel.isBlank() || device.deviceType == DeviceType.OTHER
+
+/**
+ * Per-device "فحص النوع" / "Check Type" CTA (v2.0.3).
+ * Refined subtle tonal pill matching the card surface — clean, high-contrast,
+ * no clashing gold-on-navy styling.
+ */
+@Composable
+fun CheckTypeButton(
+    device: NetworkDevice,
+    isChecking: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val dark = isSystemInDarkTheme()
+    val prominent = deviceNeedsTypeCheck(device)
+    val label = if (isChecking) {
+        if (strings.isArabic) "جاري الفحص…" else "Checking…"
+    } else {
+        if (strings.isArabic) "فحص النوع" else "Check Type"
+    }
+    val containerColor = when {
+        dark && prominent -> Color.White.copy(alpha = 0.12f)
+        dark -> Color.White.copy(alpha = 0.07f)
+        prominent -> Color(0xFFE6EEF8)
+        else -> Color(0xFFEEF1F6)
+    }
+    val contentColor = if (dark) Color(0xFFE8EDF5) else NavyPrimary
+    val borderColor = when {
+        dark && prominent -> Color.White.copy(alpha = 0.24f)
+        dark -> Color.White.copy(alpha = 0.14f)
+        prominent -> Color(0xFFB8C9E0)
+        else -> Color(0xFFD5DCE6)
+    }
+    OutlinedButton(
+        onClick = onClick,
+        enabled = !isChecking,
+        modifier = modifier.height(34.dp),
+        shape = RoundedCornerShape(999.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        border = BorderStroke(1.dp, borderColor),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+            disabledContainerColor = containerColor.copy(alpha = 0.6f),
+            disabledContentColor = contentColor.copy(alpha = 0.6f)
+        )
+    ) {
+        if (isChecking) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(13.dp),
+                strokeWidth = 2.dp,
+                color = contentColor
+            )
+        } else {
+            Icon(
+                Icons.Default.TravelExplore,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = contentColor
+            )
+        }
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (prominent) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * MikroGuard v1.9.2 — Unified luxury switch colors used by EVERY switch in the app.
+ * Light: ON = Deep Navy track + white thumb; OFF = warm sand track + navy-slate thumb.
+ * Dark:  ON = Warm Gold track + Deep Navy thumb; OFF = deep navy surface track + light slate thumb.
+ */
+@Composable
+fun mikroGuardSwitchColors(
+    checkedTrackColor: Color? = null,
+    darkTheme: Boolean = isSystemInDarkTheme()
+): SwitchColors {
+    return if (darkTheme) {
+        val onTrack = checkedTrackColor ?: WarmGold
+        SwitchDefaults.colors(
+            checkedThumbColor = NavyPrimary,
+            checkedTrackColor = onTrack,
+            checkedBorderColor = Color.Transparent,
+            uncheckedThumbColor = Color(0xFFCBD5E1),
+            uncheckedTrackColor = Color(0xFF1B2D4B),
+            uncheckedBorderColor = WarmGold.copy(alpha = 0.30f),
+            disabledCheckedThumbColor = NavyPrimary.copy(alpha = 0.55f),
+            disabledCheckedTrackColor = onTrack.copy(alpha = 0.35f),
+            disabledCheckedBorderColor = Color.Transparent,
+            disabledUncheckedThumbColor = Color(0xFFCBD5E1).copy(alpha = 0.38f),
+            disabledUncheckedTrackColor = Color(0xFF1B2D4B).copy(alpha = 0.55f),
+            disabledUncheckedBorderColor = WarmGold.copy(alpha = 0.14f)
+        )
+    } else {
+        val onTrack = checkedTrackColor ?: NavyPrimary
+        SwitchDefaults.colors(
+            checkedThumbColor = Color.White,
+            checkedTrackColor = onTrack,
+            checkedBorderColor = Color.Transparent,
+            uncheckedThumbColor = Color(0xFF4A5D7A),
+            uncheckedTrackColor = Color(0xFFEDE8DC),
+            uncheckedBorderColor = NavyPrimary.copy(alpha = 0.22f),
+            disabledCheckedThumbColor = Color.White.copy(alpha = 0.85f),
+            disabledCheckedTrackColor = onTrack.copy(alpha = 0.30f),
+            disabledCheckedBorderColor = Color.Transparent,
+            disabledUncheckedThumbColor = Color(0xFF4A5D7A).copy(alpha = 0.35f),
+            disabledUncheckedTrackColor = Color(0xFFF3F0E7),
+            disabledUncheckedBorderColor = NavyPrimary.copy(alpha = 0.10f)
+        )
+    }
+}
+
+/**
+ * The single switch component for MikroGuard. Pass [checkedTrackColor] only for a semantic ON color
+ * (e.g. MintSafe for VPN connected, Warm Gold while connecting); otherwise it uses the brand palette.
+ */
+@Composable
+fun MikroGuardSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    checkedTrackColor: Color? = null
+) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+        colors = mikroGuardSwitchColors(checkedTrackColor = checkedTrackColor)
+    )
+}
+
+/**
+ * v1.9.4: Reusable native pull-to-refresh wrapper (Material 3 PullToRefreshBox, BOM 2024.09.03 / M3 1.3.0).
+ * The indicator only shows while the user is pulling or while a pull-triggered refresh is running
+ * ([isRefreshing] must be the dedicated pull flag, not the general loading flag).
+ * Light: Warm Cream container + Deep Navy spinner. Dark: Deep Navy container + Warm Gold spinner.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MikroGuardPullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val isDark = isSystemInDarkTheme()
+    val pullState = rememberPullToRefreshState()
+    val containerColor = if (isDark) NavyPrimary else Color(0xFFFAF9F5)
+    val indicatorColor = if (isDark) WarmGold else NavyPrimary
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier.fillMaxSize(),
+        state = pullState,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = isRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = containerColor,
+                color = indicatorColor
+            )
+        },
+        content = content
+    )
 }

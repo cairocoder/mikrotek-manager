@@ -59,15 +59,16 @@ class AppBlockCatalogTest {
     }
 
     @Test
-    fun findPlaceBeforeRuleIdPlacesBeforeApprovedAcceptAndAfterEstablished() {
+    fun findPlaceBeforeRuleIdPlacesAtTopOfForwardBeforeFasttrackAndEstablished() {
         val rules = listOf(
+            FirewallRule("*0", "input", "accept", "defconf: accept input", false),
             FirewallRule("*1", "forward", "fasttrack-connection", "defconf: fasttrack", false, connectionState = "established,related"),
             FirewallRule("*2", "forward", "accept", "established,related", false, connectionState = "established,related"),
             FirewallRule("*3", "forward", "drop", "MIKROTEK_REJECTED_DROP", false),
             FirewallRule("*4", "forward", "accept", "MIKROTEK_APPROVED_ACCEPT", false, srcAddressList = "approved_devices"),
             FirewallRule("*5", "forward", "drop", "MIKROTEK_DEFAULT_BLOCK", false)
         )
-        assertEquals("*4", AppBlockCatalog.findPlaceBeforeRuleId(rules))
+        assertEquals("*1", AppBlockCatalog.findPlaceBeforeRuleId(rules))
     }
 
     @Test
@@ -84,7 +85,7 @@ class AppBlockCatalogTest {
         repo.toggleDeviceAppBlock(settings, kidIpad, "youtube", block = true)
         val rulesAfterYt = demo.getFirewallRules()
         val ytRules = rulesAfterYt.filter { it.comment == AppBlockCatalog.appCommentTag(kidIpad.macAddress, "youtube") }
-        assertEquals(4, ytRules.size)
+        assertEquals(AppBlockCatalog.appById("youtube")!!.domains.size, ytRules.size)
         assertTrue(AppBlockCatalog.hasQuicRuleForMac(kidIpad.macAddress, rulesAfterYt))
 
         // Verify rule placed before MIKROTEK_APPROVED_ACCEPT (*F3)

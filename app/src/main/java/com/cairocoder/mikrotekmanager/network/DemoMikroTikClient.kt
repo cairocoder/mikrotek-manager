@@ -3,9 +3,11 @@ package com.cairocoder.mikrotekmanager.network
 import com.cairocoder.mikrotekmanager.model.ActiveRoute
 import com.cairocoder.mikrotekmanager.model.AddressListEntry
 import com.cairocoder.mikrotekmanager.model.DhcpLease
+import com.cairocoder.mikrotekmanager.model.DnsCacheEntry
 import com.cairocoder.mikrotekmanager.model.FirewallRule
 import com.cairocoder.mikrotekmanager.model.NatRule
 import com.cairocoder.mikrotekmanager.model.NeighborEntry
+import com.cairocoder.mikrotekmanager.model.RouterHardwareIdentity
 import com.cairocoder.mikrotekmanager.model.RouterInfo
 import com.cairocoder.mikrotekmanager.model.SimpleQueueEntry
 import kotlin.random.Random
@@ -149,14 +151,129 @@ class DemoMikroTikClient : MikroTikClient {
         addressLists.add(AddressListEntry(newId, list, address, comment, false, timeout))
     }
 
-    override suspend fun addFirewallFilterRule(chain: String, action: String, srcMacAddress: String, time: String, comment: String) {
+    private val firewallRawRules = mutableListOf<FirewallRule>()
+    private val ipv6FirewallRawRules = mutableListOf<FirewallRule>()
+    val blockedLeaseIds = mutableSetOf<String>()
+    val flushedConnectionIps = mutableListOf<String>()
+
+    override suspend fun setLeaseBlockAccess(leaseId: String, blockAccess: Boolean) {
+        if (blockAccess) blockedLeaseIds.add(leaseId) else blockedLeaseIds.remove(leaseId)
+    }
+
+    override suspend fun addFirewallFilterRule(
+        chain: String,
+        action: String,
+        srcMacAddress: String,
+        time: String,
+        comment: String,
+        placeBeforeId: String?
+    ) {
         val newId = "*" + (nextId++)
-        firewallRules.add(FirewallRule(newId, chain, action, comment, false, srcMacAddress, time))
+        val rule = FirewallRule(newId, chain, action, comment, false, srcMacAddress, time)
+        val idx = if (!placeBeforeId.isNullOrBlank()) firewallRules.indexOfFirst { it.id == placeBeforeId } else -1
+        if (idx >= 0) firewallRules.add(idx, rule) else firewallRules.add(rule)
     }
 
     override suspend fun removeFirewallFilterRule(ruleId: String) {
         firewallRules.removeAll { it.id == ruleId }
     }
+
+    override suspend fun getFirewallRawRules(): List<FirewallRule> = firewallRawRules.toList()
+
+    override suspend fun addFirewallRawDropAddressListRule(
+        chain: String,
+        listField: String,
+        listName: String,
+        comment: String,
+        placeBeforeId: String?
+    ) {
+        val newId = "*" + (nextId++)
+        val rule = FirewallRule(
+            id = newId,
+            chain = chain,
+            action = "drop",
+            comment = comment,
+            disabled = false,
+            srcAddressList = if (listField == "src-address-list") listName else ""
+        )
+        val idx = if (!placeBeforeId.isNullOrBlank()) firewallRawRules.indexOfFirst { it.id == placeBeforeId } else -1
+        if (idx >= 0) firewallRawRules.add(idx, rule) else firewallRawRules.add(rule)
+    }
+
+    override suspend fun addFirewallFilterDropAddressListRule(
+        listField: String,
+        listName: String,
+        comment: String,
+        placeBeforeId: String?
+    ) {
+        val newId = "*" + (nextId++)
+        val rule = FirewallRule(
+            id = newId,
+            chain = "forward",
+            action = "drop",
+            comment = comment,
+            disabled = false,
+            srcAddressList = if (listField == "src-address-list") listName else ""
+        )
+        val idx = if (!placeBeforeId.isNullOrBlank()) firewallRules.indexOfFirst { it.id == placeBeforeId } else -1
+        if (idx >= 0) firewallRules.add(idx, rule) else firewallRules.add(rule)
+    }
+
+    override suspend fun removeFirewallRawRule(ruleId: String) {
+        firewallRawRules.removeAll { it.id == ruleId }
+    }
+
+    override suspend fun addFirewallRawDropMacRule(
+        chain: String,
+        srcMacAddress: String,
+        comment: String,
+        placeBeforeId: String?
+    ) {
+        val newId = "*" + (nextId++)
+        val rule = FirewallRule(
+            id = newId,
+            chain = chain,
+            action = "drop",
+            comment = comment,
+            disabled = false,
+            srcMacAddress = srcMacAddress.uppercase()
+        )
+        val idx = if (!placeBeforeId.isNullOrBlank()) firewallRawRules.indexOfFirst { it.id == placeBeforeId } else -1
+        if (idx >= 0) firewallRawRules.add(idx, rule) else firewallRawRules.add(rule)
+    }
+
+    override suspend fun getIpv6FirewallRawRules(): List<FirewallRule> = ipv6FirewallRawRules.toList()
+
+    override suspend fun addIpv6FirewallRawDropMacRule(
+        chain: String,
+        srcMacAddress: String,
+        comment: String,
+        placeBeforeId: String?
+    ) {
+        val newId = "*" + (nextId++)
+        val rule = FirewallRule(
+            id = newId,
+            chain = chain,
+            action = "drop",
+            comment = comment,
+            disabled = false,
+            srcMacAddress = srcMacAddress.uppercase()
+        )
+        val idx = if (!placeBeforeId.isNullOrBlank()) ipv6FirewallRawRules.indexOfFirst { it.id == placeBeforeId } else -1
+        if (idx >= 0) ipv6FirewallRawRules.add(idx, rule) else ipv6FirewallRawRules.add(rule)
+    }
+
+    override suspend fun removeIpv6FirewallRawRule(ruleId: String) {
+        ipv6FirewallRawRules.removeAll { it.id == ruleId }
+    }
+
+    override suspend fun removeFirewallConnectionsForIp(ip: String): Int {
+        if (ip.isBlank()) return 0
+        flushedConnectionIps.add(ip.trim())
+        return 1
+    }
+
+    override suspend fun removeIpv6FirewallConnectionsForIp(ip: String): Int = 0
 
     override suspend fun addTlsAppBlockRule(srcAddress: String, tlsHost: String, comment: String, placeBeforeId: String?) {
         val newId = "*" + (nextId++)
@@ -233,6 +350,16 @@ class DemoMikroTikClient : MikroTikClient {
         )
     }
 
+    override suspend fun addHomeWideSafeDnsNatRule(
+        srcSubnet: String,
+        protocol: String,
+        toAddress: String,
+        comment: String,
+        dstAddressNot: String
+    ) {
+        addSafeDnsNatRule(srcSubnet, protocol, toAddress, comment)
+    }
+
     override suspend fun removeNatRule(ruleId: String) {
         natRules.removeAll { it.id == ruleId }
     }
@@ -255,4 +382,66 @@ class DemoMikroTikClient : MikroTikClient {
     override suspend fun getRouterHealth(): Pair<Int?, String> = 44 to "24.1V"
 
     override suspend fun rebootRouter() { /* demo no-op */ }
+
+    private var demoTrafficFlowEnabled = false
+    private val demoFlowTargets = mutableListOf<MutableMap<String, String>>()
+
+    override suspend fun getTrafficFlowConfig(): Map<String, String> = mapOf(
+        "enabled" to if (demoTrafficFlowEnabled) "true" else "false",
+        "interfaces" to "all"
+    )
+
+    override suspend fun setTrafficFlowConfig(
+        enabled: Boolean,
+        interfaces: String,
+        activeTimeout: String,
+        inactiveTimeout: String,
+        cacheEntries: String
+    ) {
+        demoTrafficFlowEnabled = enabled
+    }
+
+    override suspend fun getTrafficFlowTargets(): List<Map<String, String>> = demoFlowTargets.map { it.toMap() }
+
+    override suspend fun addTrafficFlowTarget(dstAddress: String, port: Int, version: String) {
+        val id = "*" + (nextId++)
+        demoFlowTargets.add(
+            mutableMapOf(
+                ".id" to id,
+                "dst-address" to dstAddress,
+                "port" to port.toString(),
+                "version" to version,
+                "disabled" to "false"
+            )
+        )
+    }
+
+    override suspend fun updateTrafficFlowTarget(
+        targetId: String,
+        dstAddress: String,
+        port: Int,
+        version: String,
+        disabled: Boolean
+    ) {
+        demoFlowTargets.firstOrNull { it[".id"] == targetId }?.apply {
+            put("dst-address", dstAddress)
+            put("port", port.toString())
+            put("version", version)
+            put("disabled", if (disabled) "true" else "false")
+        }
+    }
+
+    override suspend fun removeTrafficFlowTarget(targetId: String) {
+        demoFlowTargets.removeAll { it[".id"] == targetId }
+    }
+
+    override suspend fun getDnsCacheEntries(): List<DnsCacheEntry> = listOf(
+        DnsCacheEntry("www.youtube.com", "142.250.185.78"),
+        DnsCacheEntry("www.netflix.com", "45.57.10.12"),
+        DnsCacheEntry("www.instagram.com", "157.240.20.174")
+    )
+
+    override suspend fun getRouterHardwareIdentity(): RouterHardwareIdentity =
+        RouterHardwareIdentity(serialNumber = "DEMO12345678", macAddress = "48:8F:5A:00:00:01", identity = "Demo hEX RB750Gr3")
+
 }

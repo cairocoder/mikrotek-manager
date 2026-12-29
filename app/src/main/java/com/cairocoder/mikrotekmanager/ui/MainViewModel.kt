@@ -14,11 +14,13 @@ import android.content.Context
 import com.cairocoder.mikrotekmanager.data.ActivityEventType
 import com.cairocoder.mikrotekmanager.data.ActivityLogEntry
 import com.cairocoder.mikrotekmanager.data.ActivityLogStore
+import com.cairocoder.mikrotekmanager.data.AdultBlockPolicy
 import com.cairocoder.mikrotekmanager.data.AnalyticsAggregator
 import com.cairocoder.mikrotekmanager.data.DeviceCategory
 import com.cairocoder.mikrotekmanager.data.DeviceCategoryStore
 import com.cairocoder.mikrotekmanager.data.DeviceKnowledgeStore
 import com.cairocoder.mikrotekmanager.data.DeviceModelCatalog
+import com.cairocoder.mikrotekmanager.data.ModelScanPolicy
 import com.cairocoder.mikrotekmanager.network.LanModelDiscovery
 import com.cairocoder.mikrotekmanager.network.ModelOnlineLookup
 import com.cairocoder.mikrotekmanager.data.SafeDnsAndWebBlock
@@ -42,7 +44,15 @@ import com.cairocoder.mikrotekmanager.model.DeviceStatus
 import com.cairocoder.mikrotekmanager.model.DeviceType
 import com.cairocoder.mikrotekmanager.model.NetworkDevice
 import com.cairocoder.mikrotekmanager.model.RouterInfo
+import com.cairocoder.mikrotekmanager.data.DeviceAnalyticsRow
+import com.cairocoder.mikrotekmanager.model.CollectorStatus
+import com.cairocoder.mikrotekmanager.model.DeepDeviceSummary
+import com.cairocoder.mikrotekmanager.model.DeepDrillDownState
+import com.cairocoder.mikrotekmanager.model.DrillDownLevel
 import com.cairocoder.mikrotekmanager.model.RouterSettings
+import com.cairocoder.mikrotekmanager.model.TrafficFlowStatus
+import com.cairocoder.mikrotekmanager.network.DeepAnalyticsClient
+import java.time.ZoneId
 import com.cairocoder.mikrotekmanager.notifications.NewDeviceMonitorWorker
 import com.cairocoder.mikrotekmanager.notifications.NewDeviceNotifier
 import com.cairocoder.mikrotekmanager.util.AppLanguage
@@ -68,6 +78,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 data class MainUiState(
     val language: AppLanguage = AppLanguage.AR,
@@ -97,6 +108,8 @@ data class MainUiState(
     val defaultBlockRuleId: String? = null,
     val defaultBlockEnabled: Boolean = false,
     val isLoading: Boolean = false,
+    /** v1.9.4: true only while a pull-to-refresh gesture refresh is running. */
+    val isPullRefreshing: Boolean = false,
     val isActionRunning: Boolean = false,
     val errorMessage: String? = null,
     val snackbarMessage: String? = null,
@@ -114,6 +127,7 @@ data class MainUiState(
     val isSyncingAnalytics: Boolean = false,
     val isLookingUpOui: Boolean = false,
     val isScanningModels: Boolean = false,
+    val checkingDeviceMacs: Set<String> = emptySet(),
     val searchQuery: String = "",
     val selectedDeviceIp: String? = null,
     val consecutiveRefreshFailures: Int = 0,
@@ -123,7 +137,16 @@ data class MainUiState(
     val activityLog: List<ActivityLogEntry> = emptyList(),
     val routerPingMs: Long? = null,
     val isCheckingHealth: Boolean = false,
-    val isRebootingRouter: Boolean = false
+    val isRebootingRouter: Boolean = false,
+    val homeWideSafeDnsEnabled: Boolean = false,
+    val cloudApiUrl: String = TrafficFlowStatus.DEFAULT_CLOUD_API_URL,
+    val cloudApiToken: String = "",
+    val trafficFlowStatus: TrafficFlowStatus? = null,
+    val collectorStatus: CollectorStatus? = null,
+    val isConfiguringTrafficFlow: Boolean = false,
+    val deepDevicesByIp: Map<String, DeepDeviceSummary> = emptyMap(),
+    val deepDevicesByMac: Map<String, DeepDeviceSummary> = emptyMap(),
+    val deepDrillDown: DeepDrillDownState = DeepDrillDownState()
 ) {
     val displayRoute: ActiveRoute
         get() = displayActiveRoute(activeRoute, vpnState == VpnConnectionState.CONNECTED)
@@ -208,7 +231,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             vpnConfig = settingsStore.loadVpnConfig(),
             vpnManuallyDisconnected = settingsStore.loadVpnManuallyDisconnected(),
             categories = categoryStore.getAll(),
-            activityLog = activityLogStore.getAll()
+            activityLog = activityLogStore.getAll(),
+            cloudApiUrl = settingsStore.loadCloudApiUrl(),
+            cloudApiToken = settingsStore.loadCloudApiToken()
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -217,7 +242,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var networkChangeJob: Job? = null
     private var ouiLookupJob: Job? = null
     private var modelScanJob: Job? = null
+    private val deepAnalyticsClient = DeepAnalyticsClient()
+    private var lastDnsPushMillis: Long = 0L
+    private val cloudRegisterMutex = kotlinx.coroutines.sync.Mutex()
+    private var cloudRouterWanIp: String = settingsStore.loadCloudRouterWanIp()
     private var lastAutoLanScanMillis: Long = 0L
+    private val scannedPendingMacs = java.util.Collections.synchronizedSet(HashSet<String>())
     private var autoVpnAttemptedThisSession = false
     private var lastNetworkKey: String? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -396,8 +426,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refresh(silent: Boolean = false) {
-        viewModelScope.launch {
+    private var pullRefreshJob: Job? = null
+
+    /**
+     * v1.9.4: Pull-to-refresh from any main tab. Runs the same refresh as the top-bar button and
+     * keeps the dedicated pull indicator visible until it finishes. On the Analytics tab it also
+     * syncs the router usage collector (silently, no snackbar).
+     */
+    fun pullToRefresh(includeAnalyticsSync: Boolean = false) {
+        if (pullRefreshJob?.isActive == true) return
+        pullRefreshJob = viewModelScope.launch {
+            _uiState.update { it.copy(isPullRefreshing = true) }
+            try {
+                // v2.0.4: Check latest.json for app updates in parallel (non-blocking, silent on errors)
+                checkForUpdates(silent = true)
+                kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+                    refresh(silent = false).join()
+                    if (includeAnalyticsSync) {
+                        syncRouterAnalytics(silent = true).join()
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isPullRefreshing = false) }
+            }
+        }
+    }
+
+    fun refresh(silent: Boolean = false): Job {
+        return viewModelScope.launch {
             val current = _uiState.value
             val settings = current.settings
             val vpnCfg = current.vpnConfig
@@ -468,6 +524,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         connectedHost = snapshot.connectedHost,
                         defaultBlockRuleId = snapshot.defaultBlockRuleId,
                         defaultBlockEnabled = snapshot.defaultBlockEnabled,
+                        homeWideSafeDnsEnabled = snapshot.homeWideSafeDnsEnabled,
                         isLoading = false,
                         errorMessage = null,
                         apiFriendlyError = null,
@@ -477,6 +534,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 recomputeAnalyticsReport()
                 triggerOnlineOuiLookups(devicesWithSyncedTs)
                 triggerAutomaticModelEnrichment(devicesWithSyncedTs, snapshot.activeRoute)
+                triggerDnsCacheSync(devicesWithSyncedTs)
             } catch (t: Throwable) {
                 val mapped = ConnectionErrorMapper.mapApiError(t)
                 _uiState.update { state ->
@@ -589,8 +647,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- OTA Updates ---
 
-    fun checkForUpdates(silent: Boolean = false) {
-        viewModelScope.launch {
+    fun checkForUpdates(silent: Boolean = false): Job {
+        return viewModelScope.launch {
             if (!silent) _uiState.update { it.copy(isCheckingUpdate = true) }
             val release = runCatching {
                 OtaUpdateManager.checkLatestRelease(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
@@ -999,6 +1057,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectAnalyticsPreset(preset: AnalyticsDatePreset) {
+        viewModelScope.launch { refreshDeepDevicesForCurrentRange() }
         val (from, to) = preset.dateRange()
         setAnalyticsDateRange(from, to, preset)
     }
@@ -1013,8 +1072,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         recomputeAnalyticsReport()
     }
 
-    fun syncRouterAnalytics(silent: Boolean = true) {
-        viewModelScope.launch {
+    fun syncRouterAnalytics(silent: Boolean = true): Job {
+        return viewModelScope.launch {
             val st = _uiState.value
             if (!st.settings.demoMode && st.settings.password.isBlank()) {
                 recomputeAnalyticsReport()
@@ -1042,6 +1101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 recomputeAnalyticsReport()
+                refreshDeepAnalytics(silent = true)
             }.onFailure {
                 _uiState.update {
                     it.copy(
@@ -1282,18 +1342,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun triggerAutomaticModelEnrichment(devices: List<NetworkDevice>, route: ActiveRoute) {
         if (modelScanJob?.isActive == true) return
         val now = System.currentTimeMillis()
-        val shouldRunLan = route == ActiveRoute.LOCAL && (now - lastAutoLanScanMillis > 5 * 60 * 1000L)
+        val newPending = ModelScanPolicy.newPendingMacs(devices, scannedPendingMacs.toSet())
+        val shouldRunLan = ModelScanPolicy.shouldRunAutomaticLanScan(
+            route = route,
+            nowMillis = now,
+            lastScanMillis = lastAutoLanScanMillis,
+            hasNewPending = newPending.isNotEmpty()
+        )
         val rawCodeTargets = devices.filter { d ->
             d.exactModel.isBlank() && DeviceModelCatalog.extractRawModelCode(d.hostName) != null
         }
         if (!shouldRunLan && rawCodeTargets.isEmpty()) return
 
-        if (shouldRunLan) lastAutoLanScanMillis = now
+        if (shouldRunLan) {
+            lastAutoLanScanMillis = now
+            scannedPendingMacs.addAll(newPending)
+        }
         modelScanJob = viewModelScope.launch {
             runModelDiscoveryPass(
                 targetDevices = devices,
                 allowLanScan = shouldRunLan,
-                showProgressAndToast = false
+                showProgressAndToast = false,
+                enableMulticast = route == ActiveRoute.LOCAL
             )
         }
     }
@@ -1304,8 +1374,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         modelScanJob = viewModelScope.launch {
             runModelDiscoveryPass(
                 targetDevices = _uiState.value.devices,
-                allowLanScan = true,
-                showProgressAndToast = true
+                allowLanScan = ModelScanPolicy.canProbeLan(_uiState.value.activeRoute) || _uiState.value.settings.demoMode,
+                showProgressAndToast = true,
+                enableMulticast = _uiState.value.activeRoute == ActiveRoute.LOCAL
             )
         }
     }
@@ -1313,7 +1384,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun runModelDiscoveryPass(
         targetDevices: List<NetworkDevice>,
         allowLanScan: Boolean,
-        showProgressAndToast: Boolean
+        showProgressAndToast: Boolean,
+        enableMulticast: Boolean = true
     ) {
         val lang = _uiState.value.language
         if (showProgressAndToast) {
@@ -1328,10 +1400,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             // 1. Active LAN discovery (SSDP/UPnP + mDNS/Bonjour + NetBIOS + rDNS)
             if (allowLanScan) {
-                val unnamedOnlineIps = targetDevices
-                    .filter { it.ip.isNotBlank() && (it.nickname.isBlank() || it.exactModel.isBlank()) }
-                    .map { it.ip }
-                val lanResults = LanModelDiscovery.discoverOnLan(unnamedOnlineIps)
+                val unnamedOnlineIps = ModelScanPolicy.prioritizeProbeIps(targetDevices)
+                val lanResults = LanModelDiscovery.discoverOnLan(
+                    targetIps = unnamedOnlineIps,
+                    context = getApplication(),
+                    enableMulticast = enableMulticast
+                )
                 for ((ip, found) in lanResults) {
                     val dev = byIp[ip] ?: continue
                     val macKey = dev.macAddress.uppercase()
@@ -1442,6 +1516,148 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     )
                 }
+            }
+        }
+    }
+
+    /** Per-device "Check Type": targeted LAN probes + offline catalog + online model/OUI lookup for ONE device. */
+    fun checkDeviceType(device: NetworkDevice) {
+        val macKey = device.macAddress.trim().uppercase()
+        if (macKey.isBlank()) return
+        if (macKey in _uiState.value.checkingDeviceMacs) return
+        _uiState.update { it.copy(checkingDeviceMacs = it.checkingDeviceMacs + macKey) }
+        viewModelScope.launch {
+            val lang = _uiState.value.language
+            val isArabic = lang != AppLanguage.EN
+            val route = _uiState.value.activeRoute
+            var foundModel = ""
+            var foundSource = ""
+            var foundType = DeviceType.OTHER
+            var foundVendor = ""
+            var lanProbed = false
+            try {
+                // a) Targeted LAN probes for this IP (unicast SSDP, Samsung SmartView, mDNS, NetBIOS, rDNS)
+                if (device.ip.isNotBlank() && (ModelScanPolicy.canProbeLan(route) || _uiState.value.settings.demoMode)) {
+                    lanProbed = true
+                    val lan = runCatching {
+                        LanModelDiscovery.discoverOnLan(
+                            targetIps = listOf(device.ip),
+                            context = getApplication(),
+                            enableMulticast = route == ActiveRoute.LOCAL
+                        )
+                    }.getOrDefault(emptyMap())
+                    lan[device.ip]?.let { hit ->
+                        if (hit.exactModel.isNotBlank()) {
+                            foundModel = hit.exactModel
+                            foundSource = hit.source
+                            foundType = hit.deviceType
+                            foundVendor = hit.vendor
+                        }
+                    }
+                }
+
+                // Offline catalog on hostname / neighbor hint
+                if (foundModel.isBlank()) {
+                    val offline = DeviceModelCatalog.decodeAny(device.hostName)
+                        ?: DeviceModelCatalog.decodeAny(device.neighborHint)
+                    if (offline != null && offline.isExactModel) {
+                        foundModel = offline.marketingName
+                        foundSource = "DHCP Model"
+                        foundType = offline.deviceType
+                        foundVendor = offline.vendor
+                    }
+                }
+
+                // b) Online model-code lookup (raw code from hostname or neighbor hint)
+                if (foundModel.isBlank()) {
+                    val rawCode = DeviceModelCatalog.extractRawModelCode(device.hostName)
+                        ?: DeviceModelCatalog.extractRawModelCode(device.neighborHint)
+                    if (rawCode != null) {
+                        val online = runCatching { ModelOnlineLookup.lookupModelOnline(rawCode) }.getOrNull()
+                        if (online != null) {
+                            foundModel = online.marketingName
+                            foundSource = "Online Model"
+                            foundType = online.deviceType
+                            foundVendor = online.vendor
+                        }
+                    }
+                }
+
+                // b2) Online OUI vendor lookup, bypassing the negative cache (direct call)
+                if (foundVendor.isBlank() && device.vendorName.isBlank() && !device.isRandomizedMac && device.macAddress.isNotBlank()) {
+                    val oui6 = OuiOnlineLookup.normalizeOui6(device.macAddress)
+                    if (oui6 != null) {
+                        val v = runCatching { OuiOnlineLookup.lookupVendorOnline(device.macAddress) }.getOrNull()
+                        ouiCacheStore.put(oui6, v)
+                        if (!v.isNullOrBlank()) {
+                            val classified = DeviceIdentifier.classifyVendor(v)
+                            foundVendor = classified?.vendorName ?: v
+                            if (foundType == DeviceType.OTHER) foundType = classified?.defaultType ?: DeviceType.OTHER
+                            knowledgeStore.recordVendor(oui6, foundVendor, classified?.defaultType ?: DeviceType.OTHER, source = "online")
+                        }
+                    }
+                }
+
+                // c) Persist + update UI immediately
+                if (foundModel.isNotBlank() || foundVendor.isNotBlank()) {
+                    knowledgeStore.recordDevice(
+                        mac = macKey,
+                        vendor = foundVendor.takeIf { it.isNotBlank() },
+                        deviceType = foundType.takeIf { it != DeviceType.OTHER },
+                        exactModel = foundModel.takeIf { it.isNotBlank() },
+                        discoverySource = foundSource.takeIf { it.isNotBlank() }
+                    )
+                    val savedType = settingsStore.loadDeviceTypes()[macKey]
+                    _uiState.update { state ->
+                        state.copy(
+                            devices = state.devices.map { d ->
+                                if (d.macAddress.uppercase() != macKey) return@map d
+                                val newType = savedType ?: foundType.takeIf { it != DeviceType.OTHER } ?: d.deviceType
+                                if (foundModel.isNotBlank()) {
+                                    d.copy(
+                                        exactModel = foundModel,
+                                        discoverySource = foundSource,
+                                        vendorName = d.vendorName.ifBlank { foundVendor },
+                                        deviceType = newType,
+                                        resolvedName = if (d.nickname.isBlank()) foundModel else d.resolvedName,
+                                        recommendedNameAr = foundModel,
+                                        recommendedNameEn = foundModel,
+                                        recommendationReason = foundSource
+                                    )
+                                } else {
+                                    d.copy(
+                                        vendorName = d.vendorName.ifBlank { foundVendor },
+                                        deviceType = newType
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+
+                val vendorLabel = foundVendor.ifBlank { device.vendorName }
+                val effectiveModel = foundModel.ifBlank { device.exactModel }
+                val message = when {
+                    foundModel.isNotBlank() ->
+                        if (isArabic) "تم التعرّف: " + foundModel + " (" + foundSource + ")" else "Identified: " + foundModel + " (" + foundSource + ")"
+                    effectiveModel.isNotBlank() ->
+                        if (isArabic) "الموديل معروف بالفعل: " + effectiveModel else "Model already known: " + effectiveModel
+                    vendorLabel.isNotBlank() ->
+                        if (isArabic) "الشركة فقط: " + vendorLabel + " — الجهاز لم يعلن اسمه أو خدماته، لذلك لا يمكن معرفة الموديل الدقيق حالياً"
+                        else "Vendor only: " + vendorLabel + " — the device didn't announce its name or services, so the exact model can't be determined yet"
+                    device.isRandomizedMac ->
+                        if (isArabic) "الجهاز يستخدم MAC عشوائي (Private Wi-Fi) ولم يعلن عن نوعه"
+                        else "Device uses a randomized MAC (Private Wi-Fi) and didn't announce its type"
+                    !lanProbed ->
+                        if (isArabic) "لا يوجد اتصال بالراوتر حالياً، ولم يتم العثور على بيانات أونلاين"
+                        else "Router not reachable right now, and no online data found"
+                    else ->
+                        if (isArabic) "لم يتم العثور على نوع هذا الجهاز — لم يستجب لأي فحص"
+                        else "Couldn't determine this device's type — it didn't respond to any probe"
+                }
+                _uiState.update { it.copy(snackbarMessage = message) }
+            } finally {
+                _uiState.update { it.copy(checkingDeviceMacs = it.checkingDeviceMacs - macKey) }
             }
         }
     }
@@ -1607,14 +1823,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (lang == AppLanguage.EN) "Applied ${category.nameEn} rules to ${targets.size} device(s)"
             else "تم تطبيق قيود ${category.nameAr} على ${targets.size} جهاز"
         ) {
-            for (d in targets) {
-                repository.applyCategoryRestrictionsToDevice(
-                    settings = _uiState.value.settings,
-                    device = d,
-                    category = category,
-                    preferVpn = builtInVpnConnected()
-                )
-            }
+            repository.applyCategoryRestrictionsToDevices(
+                settings = _uiState.value.settings,
+                devices = targets,
+                category = category,
+                preferVpn = builtInVpnConnected()
+            )
             recordActivity(
                 ActivityEventType.CATEGORY_RULES_APPLIED,
                 "تطبيق قيود مجموعة ${category.nameAr} على ${targets.size} جهاز",
@@ -1677,6 +1891,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (enabled) "Enabled +18 Safe DNS filter" else "Disabled +18 Safe DNS filter",
                 device.displayName,
                 device.macAddress
+            )
+        }
+    }
+
+    /**
+     * 1-tap home-wide Adult & Pornography (+18) Safe DNS.
+     * v1.9.3: uses 3 router-wide MikroTik rules scoped to the LAN subnet (instant, independent of device count).
+     */
+    fun setHomeWideAdultBlock(enable: Boolean) {
+        val state = _uiState.value
+        val lang = state.language
+        val currentlyOn = AdultBlockPolicy.isHomeWideEnabled(state.devices, state.homeWideSafeDnsEnabled)
+        if (enable && state.homeWideSafeDnsEnabled) {
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (lang == AppLanguage.EN) "+18 block is already active network-wide"
+                    else "حظر +18 مفعّل بالفعل على الشبكة بالكامل"
+                )
+            }
+            return
+        }
+        if (!enable && !currentlyOn) {
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (lang == AppLanguage.EN) "+18 block is already off for all devices"
+                    else "حظر +18 متوقف بالفعل على كل الأجهزة"
+                )
+            }
+            return
+        }
+        val lanSubnet = SafeDnsAndWebBlock.deriveLanSubnet(
+            state.settings.localHost,
+            AdultBlockPolicy.approvedTargets(state.devices).map { it.ip }
+        )
+        // Optimistic UI: flip immediately; the refresh after the action confirms from the router.
+        _uiState.update { it.copy(homeWideSafeDnsEnabled = enable) }
+        runAction(
+            if (enable) {
+                if (lang == AppLanguage.EN) "Enabled +18 block home-wide (network-wide)"
+                else "تم تفعيل حظر المحتوى الإباحي (+18) للبيت كله (على الشبكة بالكامل)"
+            } else {
+                if (lang == AppLanguage.EN) "Disabled +18 block home-wide"
+                else "تم إيقاف حظر المحتوى الإباحي (+18) للبيت كله"
+            }
+        ) {
+            try {
+                val result = repository.setHomeWideSafeDns(_uiState.value.settings, enable, lanSubnet, builtInVpnConnected())
+                _uiState.update { it.copy(homeWideSafeDnsEnabled = result) }
+            } catch (t: Throwable) {
+                _uiState.update { it.copy(homeWideSafeDnsEnabled = state.homeWideSafeDnsEnabled) }
+                throw t
+            }
+            recordActivity(
+                ActivityEventType.SAFE_DNS_CHANGED,
+                if (enable) "تفعيل حظر +18 للبيت كله" else "إيقاف حظر +18 للبيت كله",
+                if (enable) "Enabled home-wide +18 block" else "Disabled home-wide +18 block"
             )
         }
     }
@@ -1806,6 +2076,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         connectedHost = snapshot.connectedHost,
                         defaultBlockRuleId = snapshot.defaultBlockRuleId,
                         defaultBlockEnabled = snapshot.defaultBlockEnabled,
+                        homeWideSafeDnsEnabled = snapshot.homeWideSafeDnsEnabled,
                         isActionRunning = false,
                         consecutiveRefreshFailures = 0,
                         snackbarMessage = successMessage
@@ -1824,6 +2095,362 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    // ---------- v2.0.2: zero-config cloud auto-registration ----------
+
+    private fun cloudUnreachableMessage(language: AppLanguage): String =
+        if (language == AppLanguage.EN) "Could not reach the MikroGuard cloud server. Pull to refresh to retry."
+        else "تعذّر الاتصال بسيرفر MikroGuard السحابي. اسحب للتحديث لإعادة المحاولة."
+
+    /**
+     * Returns a valid per-router cloud token, registering this router automatically when
+     * no token is stored yet (or when [force] is true after a 401). Never asks the user.
+     */
+    private suspend fun ensureCloudRegistered(force: Boolean = false): String {
+        val existing = _uiState.value.cloudApiToken
+        if (!force && existing.isNotBlank()) return existing
+        return cloudRegisterMutex.withLock {
+            val current = _uiState.value.cloudApiToken
+            // Another caller may have registered (or rotated) while we waited for the lock.
+            if (current.isNotBlank() && (!force || current != existing)) return@withLock current
+            val st = _uiState.value
+            val preferVpn = builtInVpnConnected()
+            val hwPair = if (st.settings.demoMode || st.settings.password.isNotBlank()) {
+                runCatching { repository.getRouterHardwareIdentity(st.settings, preferVpn) }.getOrNull()
+            } else null
+            val hw = hwPair?.first
+            val host = hwPair?.second ?: st.settings.localHost
+            val routerId = com.cairocoder.mikrotekmanager.data.CloudRouterIdentity
+                .deriveRouterId(hw, host, st.settings.localHost)
+            val wan = com.cairocoder.mikrotekmanager.data.CloudRouterIdentity.publicIpv4OrEmpty(hw?.publicAddress)
+            if (wan.isNotBlank()) {
+                cloudRouterWanIp = wan
+                settingsStore.saveCloudRouterWanIp(wan)
+            }
+            val name = hw?.identity?.takeIf { it.isNotBlank() } ?: st.routerInfo?.identity.orEmpty()
+            val reg = runCatching {
+                deepAnalyticsClient.registerRouter(st.cloudApiUrl, routerId, name, wan)
+            }.getOrNull() ?: return@withLock ""
+            settingsStore.saveCloudApiToken(reg.token)
+            settingsStore.saveCloudRouterId(reg.routerId.ifBlank { routerId })
+            _uiState.update { it.copy(cloudApiToken = reg.token) }
+            reg.token
+        }
+    }
+
+    /** Runs a cloud call; on HTTP 401 it re-registers automatically once and retries. */
+    private suspend fun <T> cloudCall(block: suspend (url: String, token: String) -> T): T {
+        val token = ensureCloudRegistered()
+        val url = _uiState.value.cloudApiUrl
+        if (token.isBlank()) throw java.io.IOException("Cloud registration unavailable")
+        return try {
+            block(url, token)
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (!com.cairocoder.mikrotekmanager.network.DeepAnalyticsClient.isUnauthorized(e)) throw e
+            val fresh = ensureCloudRegistered(force = true)
+            if (fresh.isBlank()) throw e
+            block(_uiState.value.cloudApiUrl, fresh)
+        }
+    }
+
+    // ---------- Deep Traffic Analytics (v2.0.0) ----------
+
+    private fun currentRangeEpochSeconds(): Pair<Long, Long> {
+        val st = _uiState.value
+        val zone = ZoneId.systemDefault()
+        val fromSec = st.analyticsFromDate.atStartOfDay(zone).toEpochSecond()
+        val toSec = st.analyticsToDate.plusDays(1).atStartOfDay(zone).toEpochSecond() - 1L
+        return fromSec to toSec
+    }
+
+    fun saveCloudAnalyticsConfig(url: String, token: String) {
+        settingsStore.saveCloudApiUrl(url)
+        settingsStore.saveCloudApiToken(token)
+        val cleanUrl = settingsStore.loadCloudApiUrl()
+        val cleanToken = settingsStore.loadCloudApiToken()
+        _uiState.update { it.copy(cloudApiUrl = cleanUrl, cloudApiToken = cleanToken) }
+        refreshDeepAnalytics(silent = false)
+    }
+
+    fun refreshDeepAnalytics(silent: Boolean = true) {
+        viewModelScope.launch {
+            val st = _uiState.value
+            val preferVpn = builtInVpnConnected()
+            if (st.settings.demoMode || st.settings.password.isNotBlank()) {
+                val tf = runCatching { repository.getTrafficFlowStatus(st.settings, preferVpn) }.getOrNull()
+                if (tf != null) {
+                    _uiState.update { it.copy(trafficFlowStatus = tf) }
+                }
+            }
+            val token = ensureCloudRegistered()
+            val url = _uiState.value.cloudApiUrl
+            if (token.isBlank()) return@launch
+
+            val statusRes = runCatching {
+                cloudCall { u, t -> deepAnalyticsClient.getCollectorStatus(u, t) }
+            }
+            statusRes.onSuccess { cs ->
+                _uiState.update {
+                    it.copy(
+                        collectorStatus = cs,
+                        snackbarMessage = if (!silent) {
+                            if (it.language == AppLanguage.EN) {
+                                "Cloud collector connected (${cs.totalSessions} sessions)"
+                            } else {
+                                "تم الاتصال بسيرفر التحليل العميق (${cs.totalSessions} جلسة)"
+                            }
+                        } else it.snackbarMessage
+                    )
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    _uiState.update {
+                        it.copy(
+                            snackbarMessage = if (it.language == AppLanguage.EN) {
+                                "Cloud analytics error: ${err.message}"
+                            } else {
+                                "تعذّر الاتصال بسيرفر التحليل: ${err.message}"
+                            }
+                        )
+                    }
+                }
+            }
+            refreshDeepDevicesForCurrentRange()
+            triggerDnsCacheSync(st.devices, force = !silent)
+        }
+    }
+
+    private suspend fun refreshDeepDevicesForCurrentRange() {
+        val st = _uiState.value
+        if (st.cloudApiToken.isBlank() && ensureCloudRegistered().isBlank()) return
+        val (fromSec, toSec) = currentRangeEpochSeconds()
+        runCatching {
+            cloudCall { u, t -> deepAnalyticsClient.getDevices(u, t, fromSec, toSec) }
+        }.onSuccess { list ->
+            val byIp = list.filter { it.deviceIp.isNotBlank() }.associateBy { it.deviceIp }
+            val byMac = list.filter { it.deviceMac.isNotBlank() }.associateBy { it.deviceMac.uppercase() }
+            _uiState.update { it.copy(deepDevicesByIp = byIp, deepDevicesByMac = byMac) }
+        }
+    }
+
+    private fun triggerDnsCacheSync(devices: List<NetworkDevice>, force: Boolean = false) {
+        val st = _uiState.value
+        if (!st.settings.demoMode && st.settings.password.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastDnsPushMillis < 120_000L) return
+        lastDnsPushMillis = now
+        viewModelScope.launch {
+            if (ensureCloudRegistered().isBlank()) return@launch
+            runCatching {
+                val preferVpn = builtInVpnConnected()
+                val dns = repository.fetchDnsCache(st.settings, preferVpn)
+                if (dns.isNotEmpty() || devices.isNotEmpty()) {
+                    cloudCall { u, t -> deepAnalyticsClient.pushDnsMap(u, t, dns, devices, cloudRouterWanIp) }
+                }
+            }
+        }
+    }
+
+    fun toggleTrafficFlow(enabled: Boolean) {
+        viewModelScope.launch {
+            val st = _uiState.value
+            _uiState.update { it.copy(isConfiguringTrafficFlow = true) }
+            runCatching {
+                val preferVpn = builtInVpnConnected()
+                if (enabled) {
+                    // Zero-config: make sure this router is registered with the cloud first.
+                    ensureCloudRegistered()
+                }
+                val updated = repository.configureTrafficFlow(
+                    settings = st.settings,
+                    enabled = enabled,
+                    preferVpn = preferVpn
+                )
+                _uiState.update {
+                    it.copy(
+                        trafficFlowStatus = updated,
+                        isConfiguringTrafficFlow = false,
+                        snackbarMessage = if (it.language == AppLanguage.EN) {
+                            if (enabled) "Traffic Flow enabled on router" else "Traffic Flow disabled"
+                        } else {
+                            if (enabled) "تم تفعيل التحليل العميق (Traffic Flow) على الراوتر" else "تم إيقاف Traffic Flow على الراوتر"
+                        }
+                    )
+                }
+                if (enabled) {
+                    triggerDnsCacheSync(st.devices, force = true)
+                    refreshDeepAnalytics(silent = true)
+                }
+            }.onFailure { err ->
+                val mapped = ConnectionErrorMapper.mapApiError(err)
+                _uiState.update {
+                    it.copy(
+                        isConfiguringTrafficFlow = false,
+                        snackbarMessage = "[${mapped.code}] ${mapped.title(it.language)}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun openDeepDrillDown(row: DeviceAnalyticsRow) {
+        val st = _uiState.value
+        val (fromSec, toSec) = currentRangeEpochSeconds()
+        val liveDevice = st.devices.firstOrNull {
+            it.macAddress.equals(row.mac, ignoreCase = true) || (row.ip.isNotBlank() && it.ip == row.ip)
+        }
+        val initial = DeepDrillDownState(
+            isOpen = true,
+            deviceIp = row.ip.ifBlank { liveDevice?.ip.orEmpty() },
+            deviceMac = row.mac,
+            deviceName = row.displayName,
+            exactModel = liveDevice?.exactModel.orEmpty(),
+            fromEpoch = fromSec,
+            toEpoch = toSec,
+            level = DrillDownLevel.CATEGORIES,
+            isLoading = true
+        )
+        _uiState.update { it.copy(deepDrillDown = initial) }
+        loadDrillCategories(initial)
+    }
+
+    private fun loadDrillCategories(stateSnap: DeepDrillDownState) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(deepDrillDown = it.deepDrillDown.copy(isLoading = true, error = null)) }
+            if (ensureCloudRegistered().isBlank()) {
+                _uiState.update {
+                    it.copy(deepDrillDown = it.deepDrillDown.copy(isLoading = false, error = cloudUnreachableMessage(it.language)))
+                }
+                return@launch
+            }
+            val st = _uiState.value
+            runCatching {
+                cloudCall { u, t -> deepAnalyticsClient.getDeviceCategories(
+                    baseUrl = u,
+                    token = t,
+                    device = stateSnap.deviceQueryKey,
+                    fromEpoch = stateSnap.fromEpoch,
+                    toEpoch = stateSnap.toEpoch
+                ) }
+            }.onSuccess { bd ->
+                _uiState.update {
+                    it.copy(
+                        deepDrillDown = it.deepDrillDown.copy(
+                            isLoading = false,
+                            error = null,
+                            categoryBreakdown = bd
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        deepDrillDown = it.deepDrillDown.copy(
+                            isLoading = false,
+                            error = err.message
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun drillIntoCategory(category: String) {
+        val st = _uiState.value
+        val cur = st.deepDrillDown
+        if (!cur.isOpen) return
+        val next = cur.copy(
+            level = DrillDownLevel.APPS,
+            selectedCategory = category,
+            selectedApp = null,
+            apps = emptyList(),
+            isLoading = true,
+            error = null
+        )
+        _uiState.update { it.copy(deepDrillDown = next) }
+        viewModelScope.launch {
+            if (ensureCloudRegistered().isBlank()) {
+                _uiState.update { it.copy(deepDrillDown = it.deepDrillDown.copy(isLoading = false, error = cloudUnreachableMessage(it.language))) }
+                return@launch
+            }
+            runCatching {
+                cloudCall { u, t -> deepAnalyticsClient.getDeviceApps(
+                    baseUrl = u,
+                    token = t,
+                    device = cur.deviceQueryKey,
+                    category = category,
+                    fromEpoch = cur.fromEpoch,
+                    toEpoch = cur.toEpoch
+                ) }
+            }.onSuccess { apps ->
+                _uiState.update {
+                    it.copy(deepDrillDown = it.deepDrillDown.copy(isLoading = false, apps = apps, error = null))
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(deepDrillDown = it.deepDrillDown.copy(isLoading = false, error = err.message))
+                }
+            }
+        }
+    }
+
+    fun drillIntoApp(appName: String) {
+        val st = _uiState.value
+        val cur = st.deepDrillDown
+        if (!cur.isOpen) return
+        val next = cur.copy(
+            level = DrillDownLevel.SESSIONS,
+            selectedApp = appName,
+            sessions = emptyList(),
+            isLoading = true,
+            error = null
+        )
+        _uiState.update { it.copy(deepDrillDown = next) }
+        viewModelScope.launch {
+            if (ensureCloudRegistered().isBlank()) {
+                _uiState.update { it.copy(deepDrillDown = it.deepDrillDown.copy(isLoading = false, error = cloudUnreachableMessage(it.language))) }
+                return@launch
+            }
+            runCatching {
+                cloudCall { u, t -> deepAnalyticsClient.getDeviceSessions(
+                    baseUrl = u,
+                    token = t,
+                    device = cur.deviceQueryKey,
+                    appName = appName,
+                    fromEpoch = cur.fromEpoch,
+                    toEpoch = cur.toEpoch
+                ) }
+            }.onSuccess { sessions ->
+                _uiState.update {
+                    it.copy(deepDrillDown = it.deepDrillDown.copy(isLoading = false, sessions = sessions, error = null))
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(deepDrillDown = it.deepDrillDown.copy(isLoading = false, error = err.message))
+                }
+            }
+        }
+    }
+
+    fun drillBack() {
+        _uiState.update { it.copy(deepDrillDown = it.deepDrillDown.stepBack()) }
+    }
+
+    fun closeDeepDrillDown() {
+        _uiState.update { it.copy(deepDrillDown = DeepDrillDownState()) }
+    }
+
+    fun retryDeepDrillDown() {
+        val cur = _uiState.value.deepDrillDown
+        if (!cur.isOpen) return
+        when (cur.level) {
+            DrillDownLevel.CATEGORIES -> loadDrillCategories(cur)
+            DrillDownLevel.APPS -> cur.selectedCategory?.let { drillIntoCategory(it) }
+            DrillDownLevel.SESSIONS -> cur.selectedApp?.let { drillIntoApp(it) }
+        }
+    }
+
 }
 
 fun computeRouterBadgeStatus(
@@ -1847,4 +2474,5 @@ fun displayActiveRoute(route: ActiveRoute, builtInVpnConnected: Boolean): Active
     } else {
         route
     }
+
 }

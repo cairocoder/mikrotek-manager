@@ -1,6 +1,7 @@
 package com.cairocoder.mikrotekmanager.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -46,8 +47,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -94,7 +93,7 @@ fun VpnStatusBar(
         VpnConnectionState.CONNECTED -> Emerald
         VpnConnectionState.CONNECTING -> AmberWarn
         VpnConnectionState.ERROR -> RoseRed
-        VpnConnectionState.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
+        VpnConnectionState.DISCONNECTED -> if (isSystemInDarkTheme()) WarmGold.copy(alpha = 0.70f) else NavyPrimary.copy(alpha = 0.55f)
     }
 
     val containerBg = when (vpnState) {
@@ -134,17 +133,16 @@ fun VpnStatusBar(
                         if (vpnConfig.isConfigured) onToggleVpn() else onOpenVpnSettings()
                     }
             ) {
-                Switch(
+                MikroGuardSwitch(
                     checked = isOn,
                     onCheckedChange = {
                         if (vpnConfig.isConfigured) onToggleVpn() else onOpenVpnSettings()
                     },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = if (vpnState == VpnConnectionState.CONNECTED) Emerald else AmberWarn,
-                        uncheckedThumbColor = Color.White,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                    )
+                    checkedTrackColor = when (vpnState) {
+                        VpnConnectionState.CONNECTED -> MintSafe
+                        VpnConnectionState.CONNECTING -> WarmGold
+                        else -> null
+                    }
                 )
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -168,11 +166,6 @@ fun VpnStatusBar(
                 }
             }
 
-            TextButton(onClick = onOpenLogs) {
-                Icon(Icons.Default.Description, contentDescription = strings.vpnLog, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(strings.vpnLog, style = MaterialTheme.typography.labelMedium)
-            }
         }
     }
 }
@@ -423,13 +416,14 @@ fun VpnSettingsCard(
                                     monospace = true
                                 )
                             }
-                            Switch(
+                            MikroGuardSwitch(
                                 checked = isOn,
                                 onCheckedChange = { onToggleVpn() },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = if (state.vpnState == VpnConnectionState.CONNECTED) Emerald else AmberWarn
-                                )
+                                checkedTrackColor = when (state.vpnState) {
+                                    VpnConnectionState.CONNECTED -> MintSafe
+                                    VpnConnectionState.CONNECTING -> WarmGold
+                                    else -> null
+                                }
                             )
                             IconButton(onClick = onClearVpn, modifier = Modifier.size(30.dp)) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = RoseRed, modifier = Modifier.size(18.dp))
@@ -455,7 +449,7 @@ fun VpnSettingsCard(
                     Text(strings.vpnAutoConnectTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                     Text(strings.vpnAutoConnectDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(checked = cfg.autoConnectOnRemote, onCheckedChange = onToggleAutoConnect)
+                MikroGuardSwitch(checked = cfg.autoConnectOnRemote, onCheckedChange = onToggleAutoConnect)
             }
 
             HorizontalDivider()

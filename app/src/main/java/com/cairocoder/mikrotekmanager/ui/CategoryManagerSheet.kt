@@ -2,6 +2,7 @@ package com.cairocoder.mikrotekmanager.ui
 
 import com.cairocoder.mikrotekmanager.util.LocalAppStrings
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,7 +48,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -422,7 +422,7 @@ private fun CategoryEditorContent(
                 Icon(Icons.Default.Security, contentDescription = null, tint = if (safeDns) RoseRed else MaterialTheme.colorScheme.onSurfaceVariant)
                 Column {
                     Text(
-                        text = if (strings.isArabic) "حظر المواقع الإباحية ومحتوى +18" else "Block Adult & +18 Sites (Safe DNS)",
+                        text = if (strings.isArabic) "🔞 محتوى إباحي (+18)" else "🔞 Adult & Pornography (+18)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -433,7 +433,7 @@ private fun CategoryEditorContent(
                     )
                 }
             }
-            Switch(checked = safeDns, onCheckedChange = { safeDns = it })
+            MikroGuardSwitch(checked = safeDns, onCheckedChange = { safeDns = it }, checkedTrackColor = if (isSystemInDarkTheme()) null else MintSafe)
         }
     }
 

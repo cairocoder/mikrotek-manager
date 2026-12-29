@@ -32,7 +32,7 @@ object AppBlockCatalog {
             id = "youtube",
             labelAr = "يوتيوب",
             labelEn = "YouTube",
-            domains = listOf("*youtube.com", "*googlevideo.com", "*ytimg.com", "*youtu.be")
+            domains = listOf("*youtube.com", "*googlevideo.com", "*ytimg.com", "*youtu.be", "*youtubei.googleapis.com", "*ggpht.com")
         ),
         BlockableApp(
             id = "tiktok",
@@ -44,7 +44,7 @@ object AppBlockCatalog {
             id = "facebook",
             labelAr = "فيسبوك",
             labelEn = "Facebook",
-            domains = listOf("*facebook.com", "*fbcdn.net", "*fbsbx.com", "*messenger.com")
+            domains = listOf("*facebook.com", "*fbcdn.net", "*fbsbx.com", "*fb.com", "*facebook.net", "*messenger.com")
         ),
         BlockableApp(
             id = "instagram",
@@ -167,42 +167,41 @@ object AppBlockCatalog {
     }
 
     /**
-     * Finds the ideal firewall rule ID to pass as `place-before` when inserting app-block
-     * and QUIC drop rules in `/ip/firewall/filter`, ensuring they run BEFORE general accept
-     * rules (such as `approved_devices` / `MIKROTEK_APPROVED_ACCEPT`) while keeping
-     * `established,related` and `fasttrack` rules untouched above them.
+     * Finds the top `forward` rule ID to pass as `place-before` when inserting per-device
+     * block, pause, QUIC drop, and `tls-host` app-block rules in `/ip/firewall/filter`.
+     *
+     * CRITICAL (v2.0.3): On MikroTik RouterOS, `tls-host` inspects the TLS ClientHello which
+     * arrives AFTER the TCP 3-way handshake — i.e., when the connection is ALREADY `established`.
+     * Placing `tls-host`, QUIC drop, or rejected-device drop rules below `fasttrack-connection`
+     * or `accept established,related` causes RouterOS to bypass them completely. Placing them
+     * before the very first `forward` rule ensures immediate, deterministic enforcement.
      */
+    const val BLOCK_MAC_PREFIX = "MIKROTEK_BLOCK_MAC:"
+
+    fun blockMacCommentTag(mac: String): String =
+        "$BLOCK_MAC_PREFIX${normalizeMacUpper(mac)}"
+
+    private fun isDynamicOrDummyRule(rule: FirewallRule): Boolean =
+        rule.dynamic || rule.comment.contains("special dummy rule", ignoreCase = true)
+
     fun findPlaceBeforeRuleId(rules: List<FirewallRule>): String? {
-        val forwardRules = rules.filter { it.chain.equals("forward", ignoreCase = true) && it.id.isNotBlank() }
-        if (forwardRules.isEmpty()) return null
+        return rules
+            .firstOrNull {
+                it.chain.equals("forward", ignoreCase = true) &&
+                    it.id.isNotBlank() &&
+                    !isDynamicOrDummyRule(it)
+            }
+            ?.id
+    }
 
-        // 1. Prefer placing directly before the approved/allowed devices accept rule
-        val approvedAccept = forwardRules.firstOrNull { r ->
-            r.action.equals("accept", ignoreCase = true) && (
-                r.comment.contains("APPROVED", ignoreCase = true) ||
-                    r.srcAddressList.equals(DeviceAggregator.LIST_APPROVED, ignoreCase = true) ||
-                    r.srcAddressList.equals("allowed_devices", ignoreCase = true)
-                )
-        }
-        if (approvedAccept != null) return approvedAccept.id
-
-        // 2. Otherwise place before the first non-established/related/fasttrack/invalid accept rule
-        val firstGeneralAccept = forwardRules.firstOrNull { r ->
-            val state = r.connectionState.lowercase(Locale.US)
-            val commentLower = r.comment.lowercase(Locale.US)
-            val isEstRel = state.contains("established") || state.contains("related") ||
-                commentLower.contains("established") || commentLower.contains("related")
-            val isFasttrack = r.action.equals("fasttrack-connection", ignoreCase = true) ||
-                commentLower.contains("fasttrack")
-            val isMikroGuard = commentLower.startsWith("mikroguard:")
-            r.action.equals("accept", ignoreCase = true) && !isEstRel && !isFasttrack && !isMikroGuard
-        }
-        if (firstGeneralAccept != null) return firstGeneralAccept.id
-
-        // 3. Fallback: before MIKROTEK_DEFAULT_BLOCK if present
-        val defaultBlock = forwardRules.firstOrNull {
-            it.comment.contains(DeviceAggregator.DEFAULT_BLOCK_COMMENT, ignoreCase = true)
-        }
-        return defaultBlock?.id
+    /** Returns the first static `prerouting` rule ID in `/ip/firewall/raw` so new raw drops sit at the top. */
+    fun findFirstRawPreroutingRuleId(rawRules: List<FirewallRule>): String? {
+        return rawRules
+            .firstOrNull {
+                it.chain.equals("prerouting", ignoreCase = true) &&
+                    it.id.isNotBlank() &&
+                    !isDynamicOrDummyRule(it)
+            }
+            ?.id
     }
 }

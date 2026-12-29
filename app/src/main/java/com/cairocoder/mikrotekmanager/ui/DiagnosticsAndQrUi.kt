@@ -45,7 +45,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -271,7 +270,7 @@ fun QrShareDialog(
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f)
                     )
-                    Switch(checked = includePasswords, onCheckedChange = { includePasswords = it })
+                    MikroGuardSwitch(checked = includePasswords, onCheckedChange = { includePasswords = it })
                 }
                 OutlinedButton(
                     onClick = {
@@ -509,7 +508,7 @@ fun SetupWizardScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(strings.defaultBlockTitle, fontWeight = FontWeight.SemiBold)
-                                Switch(
+                                MikroGuardSwitch(
                                     checked = state.defaultBlockEnabled,
                                     enabled = state.defaultBlockRuleId != null,
                                     onCheckedChange = onToggleDefaultBlock

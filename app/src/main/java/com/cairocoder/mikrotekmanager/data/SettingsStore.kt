@@ -210,4 +210,40 @@ class SettingsStore(context: Context) {
             .putBoolean("vpn_manually_disconnected", false)
             .apply()
     }
+
+    fun loadCloudApiUrl(): String =
+        CloudConfigDefaults.resolveUrl(
+            savedUrl = prefs.getString("cloud_api_url", null),
+            buildDefaultUrl = com.cairocoder.mikrotekmanager.BuildConfig.DEFAULT_CLOUD_URL,
+            fallbackUrl = com.cairocoder.mikrotekmanager.model.TrafficFlowStatus.DEFAULT_CLOUD_API_URL
+        )
+
+    fun saveCloudApiUrl(url: String) {
+        val clean = url.trim().trimEnd('/').ifBlank {
+            com.cairocoder.mikrotekmanager.model.TrafficFlowStatus.DEFAULT_CLOUD_API_URL
+        }
+        prefs.edit().putString("cloud_api_url", clean).apply()
+    }
+
+    /** Per-router token issued automatically by /api/v1/analytics/register (never typed by the user). */
+    fun loadCloudApiToken(): String =
+        prefs.getString("cloud_api_token", "").orEmpty().trim()
+
+    fun loadCloudRouterId(): String =
+        prefs.getString("cloud_router_id", "").orEmpty().trim()
+
+    fun saveCloudRouterId(routerId: String) {
+        prefs.edit().putString("cloud_router_id", routerId.trim()).apply()
+    }
+
+    fun loadCloudRouterWanIp(): String =
+        prefs.getString("cloud_router_wan_ip", "").orEmpty().trim()
+
+    fun saveCloudRouterWanIp(ip: String) {
+        prefs.edit().putString("cloud_router_wan_ip", ip.trim()).apply()
+    }
+
+    fun saveCloudApiToken(token: String) {
+        prefs.edit().putString("cloud_api_token", token.trim()).apply()
+    }
 }
